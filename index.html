@@ -44,7 +44,7 @@ main,header{width:min(1090px,94%);margin:auto}header,.tools,.banner,.line,nav,se
 .d61 .touchPoint span{left:auto;right:calc(100% + 12px)}.d61 .touchPoint span:before{left:100%}
 .d77 .touchPoint span{background:#a4f3cd}
 .d77 .touchPoint:before{content:'';position:absolute;inset:32%;border-radius:4px;background:#72ff4e;box-shadow:0 0 12px 5px #75ff4d}
-.pumpTime{height:20px;border:2px solid var(--ink);border-radius:20px;overflow:hidden}.pumpTime span{background:#40c8ac;display:block;height:100%;animation:evacuate 2s linear forwards}@keyframes evacuate{from{width:0}to{width:100%}}
+.pumpTime{height:20px;border:2px solid var(--ink);border-radius:20px;overflow:hidden}.pumpTime span{background:#40c8ac;display:block;height:100%;animation:evacuate 5.2s linear forwards}@keyframes evacuate{from{width:0}to{width:100%}}
 #overlay.power .alreadyOff{opacity:.55}
 @media(max-width:430px){.touchPoint span{padding:8px 6px;font-size:12px}}
 #overlay.d61 button.touchPoint{width:clamp(24px,7cqw,42px);height:clamp(24px,7cqw,42px);border-radius:30%}
@@ -94,6 +94,11 @@ html:lang(en) .vac b{font-size:13px}
 #postX{border:2px solid var(--ink);background:var(--ink);color:white;border-radius:14px;text-decoration:none;box-shadow:0 3px var(--ink)}
 #nativeShare{background:var(--mint)}
 .stats #social{min-height:34px;white-space:nowrap}
+
+.scene:has(.pumpMap){aspect-ratio:600/490;background:#112139;container-type:inline-size}
+.scene:has(.pumpMap) :is(#photo,#caption,#tag){display:none}
+#overlay.pumpMap canvas{display:block;width:100%;height:auto}
+.mapKey{padding:0 3%;color:#cfe6f7;font-size:clamp(10px,2.75cqw,16px);line-height:1.25;text-align:center}
 </style>
 <style id="menuStyle">
 body{min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:24px 16px}
@@ -332,14 +337,14 @@ if(t.cap==='終了時の排気')return finalPump()
 if(t.cap==='装置の電源')return shutdownPC()
 if(t.cap==='RUN前の確認')statusLine('PTNと各区間を確認して、ヒーターと緑ランプをONにしたよ。')
 if(t.cap==='冷却待ち')statusLine('プログラム完了。トレンド・ヒーター・緑ランプをOFFにし、RESETしたよ。')
-if(t.cap==='真空排気の停止')return seq(['PKR ▼ 長押し','MV を閉じる','TMP STOP'])
+if(t.cap==='真空排気の停止')return seq(['PKR ▼ 長押し','MV を閉じる','TMP STOP'],t.q,pumpLab(5).stopStep)
 if(t.a.includes(' → ')&&t.a.split(' → ').length>=3)return seq(t.a.split(' → '))
 title('次の操作を選ぼう',t.q)
 shuffle([0,1,2]).forEach((v,i)=>{let l='ABC'[i],a=[t.a,t.b,t.c][v],b=btn('<kbd>'+l+'</kbd>'+a,x=>{if(v){x.disabled=true;wrong(a)}else pass()})
 })
 }
-function seq(list,q=t.q){let step=0;title('順番チャレンジ',q);box.className='grid';let tracker=document.createElement('div');tracker.style.gridColumn='1/-1';tracker.textContent='最初の操作を選ぼう';box.append(tracker)
-shuffle(list).forEach(s=>btn(s,b=>{if(list[step]!==s){wrong(s);return}b.disabled=true;b.className='active';b.textContent=++step+'．'+s;tracker.textContent=step+' / '+list.length+'　✓ '+s;msg('');if(step===list.length)pass();else tone([392+step*88])}))
+function seq(list,q=t.q,onStep=null){let step=0;title('順番チャレンジ',q);box.className='grid';let tracker=document.createElement('div');tracker.style.gridColumn='1/-1';tracker.textContent='最初の操作を選ぼう';box.append(tracker)
+shuffle(list).forEach(s=>btn(s,b=>{if(list[step]!==s){wrong(s);return}b.disabled=true;b.className='active';b.textContent=++step+'．'+s;tracker.textContent=step+' / '+list.length+'　✓ '+s;msg('');if(onStep)onStep(step);else if(step===list.length)pass();else tone([392+step*88])}))
 $('hint').onclick=()=>msg('次は「'+list[step]+'」だよ。',true)}
 function switches(){title('スイッチ操作','2つのスイッチをタップして、正しい設定にしよう。');let a=[false,true];['入力','出力'].forEach((s,i)=>{function paint(b){b.textContent=s+'切替　'+(a[i]?'● ON':'○ OFF')+'　'+(i?a[i]?'':'FB 制御':a[i]?'放射温度':'熱電対');b.className=a[i]?'active':''}paint(btn('',b=>{a[i]=!a[i];paint(b);tone([440])}))});btn('この設定を確認',()=>a[0]&&!a[1]?pass():wrong('入力 '+a[0]+' / 出力 '+a[1]),'gold')}
 function assemble(){title('試料をセット','跡と溝のある面を上にしたよ。台座のどこに試料を置く？')
@@ -456,12 +461,169 @@ function wheel(water,lv=false,valve=null){
  $('hint').onclick=()=>msg(valve?(valve.open?'反時計回りに回してゲージを満たそう。':'時計回りに回してゲージをゼロに戻そう。'):lv?'ゲームでは開閉各3周。実機では大気圧になったことを確認してからLVを閉じます。':water?'外周に沿って指を回そう。実機の手順は全開から約1回転戻します。8〜9回転はゲームの判定です。':'外周をなぞって回そう。20周はゲーム用の目安です。',true)
  update(0)
 }
+// PUMP MODEL
+function pumpLab(stage){
+ const overlay=$('overlay'),lang=document.documentElement.lang
+ const tr=(ja,en,zh)=>lang==='ja'?ja:lang==='en'?en:zh
+ const tank=tr('チャンバー','Chamber','真空室'),rough=tr('粗引き','Roughing','粗抽'),high=tr('高真空','High vacuum','高真空')
+ overlay.className='pumpMap'
+ overlay.innerHTML='<canvas width="1200" height="840" role="img"></canvas><div class="mapKey"></div>'
+ const canvas=overlay.firstChild,c=canvas.getContext('2d'),key=overlay.lastChild
+ c.scale(2,2)
+ const model={rp:stage>0,tmp:stage>=2,rv:stage>=3,fv:stage===1||stage===2,mv:false,pkr:stage===4,
+  p:stage>=3?48:101325,tg:stage>=2?3:stage?5:101325,focus:'',lv:false}
+ const owner=t,ending=stage===6
+ if(stage===5)Object.assign(model,{rv:false,mv:true,fv:true,pkr:true,p:.0005})
+ if(ending)Object.assign(model,{rv:false,tmp:false,p:101325})
+ let coast=0
+ if(stage===1)say(tr('TMPを起動しても、MVが閉じている間は炉内の気体は出ていかないケロ。羽根と圧力を見比べるケロ','With MV closed, starting TMP cannot evacuate the chamber. Watch the rotor and pressure, kero!','MV关闭时，启动TMP也抽不到炉内的气体。观察叶片和压力呱！'))
+ if(stage===0){state.meter='TG';state.pressure='—';hud()}
+ let tween,prev=0,phase=0,rot=0,gas=0
+ const ink='#112139',mint='#69f5cc',yellow='#ffce68',white='#f3faff'
+ function text(s,x,y,size=21,color=white,max=560){
+  c.fillStyle=color;c.font='bold '+size+'px system-ui,sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillText(s,x,y,max)
+ }
+ function rect(x,y,w,h,r,fill,line,width=2){
+  c.beginPath();c.roundRect(x,y,w,h,r);c.fillStyle=fill;c.fill()
+  if(line){c.lineWidth=width;c.strokeStyle=line;c.stroke()}
+ }
+ function dot(x,y,r,color){c.fillStyle=color;c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fill()}
+ function pipe(points,run){
+  c.beginPath();points.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y))
+  c.lineJoin='round';c.lineCap='round'
+  for(const [w,col] of [[24,'#738da7'],[16,run?'#105565':'#263950']]){
+   c.lineWidth=w;c.strokeStyle=col;c.stroke()
+  }
+  if(run){c.lineWidth=5;c.strokeStyle=mint;c.setLineDash([7,20]);c.lineDashOffset=-phase;c.stroke();c.setLineDash([])}
+ }
+ function valve(name,x,y,horizontal,dx,dy){
+  const open=model[name.toLowerCase()],target=model.focus===name
+  dot(x,y,23,target?yellow:'#91a5bb');dot(x,y,19,ink)
+  c.save();c.translate(x,y);if(horizontal)c.rotate(Math.PI/2)
+  if(open){rect(-14,-11,5,22,2,mint);rect(9,-11,5,22,2,mint);dot(0,0,4,mint)}
+  else rect(-15,-5,30,10,4,'#ff918e')
+  c.restore()
+  text(name,x+dx,y+dy,23,target?yellow:open?mint:white)
+ }
+ function rotor(x,y,r,angle,on,name){
+  dot(x,y,r+6,model.focus===name?yellow:'#91a5bb');dot(x,y,r,ink)
+  c.save();c.translate(x,y);c.rotate(angle)
+  const n=name==='TMP'?10:4
+  for(let i=0;i<n;i++){
+   c.rotate(2*Math.PI/n);c.beginPath();c.moveTo(-3,-6);c.lineTo(-7,6-r);c.quadraticCurveTo(2,-r+2,9,-r+9);c.lineTo(3,-6);c.fillStyle=on?mint:'#70859a';c.fill()
+  }
+  c.restore();dot(x,y,10,white);dot(x,y,5,ink)
+ }
+ const particles=Array.from({length:152},()=>[Math.random(),Math.random(),Math.random()*6.283,Math.random()*40+28])
+ const bounce=v=>1-Math.abs((v%2+2)%2-1)
+ const fmt=p=>p>=10000?(p/1000).toFixed(1)+' kPa':p>=1?Number(p.toPrecision(3))+' Pa':p.toExponential(1).replace(/\.0e/,'e').replace(/e-(\d+)/,(_,s)=>'×10⁻'+[...s].map(i=>'⁰¹²³⁴⁵⁶⁷⁸⁹'[i]).join(''))+' Pa'
+ function draw(now){
+  if(!canvas.isConnected)return
+  if(now-prev<31){requestAnimationFrame(draw);return}
+  const dt=Math.min(.06,(now-prev)/1000);prev=now
+  if(tween){
+   const f=Math.min(1,(now-tween.start)/tween.ms)
+   model[tween.k]=f===1?tween.to:Math.exp(Math.log(tween.from)*(1-f)+Math.log(tween.to)*f)
+   if(f===1)tween=null
+  }
+  const {p,tg,rv,mv,fv,rp,tmp,pkr,lv}=model
+  if(!pkr&&fv&&rp&&stage<2&&state.pressure!==fmt(tg)){state.meter='TG';state.pressure=fmt(tg);hud()}
+  if(pkr&&mv&&state.pressure!==fmt(p)){state.meter='PKR';state.pressure=fmt(p);hud()}
+  const fast=mv&&tmp&&fv&&rp,slow=rv&&rp,back=fv&&rp
+  phase+=dt*78;gas+=dt;if(tmp)rot+=dt*4*(coast?Math.max(0,(coast-now)/3300):1)
+  const log=Math.log10(p),density=Math.min(1,Math.max(0,(log+3.301)/8.307))
+  const tint=log>1.68?Math.min(1,(log-1.68)/3.325):0
+  const col=(a,b,t)=>a.map((x,i)=>Math.round(x+(b[i]-x)*t))
+  const blue=col([24,55,139],[23,154,174],Math.max(0,Math.min(1,(log+3.3)/4.98)))
+  const rgb=col(blue,[235,131,65],tint)
+  c.fillStyle=ink;c.fillRect(0,0,600,420)
+  for(let y=12;y<390;y+=24)for(let x=12;x<600;x+=24)dot(x,y,1.1,'#213550')
+  rect(14,12,572,46,14,'#233852')
+  text(stage===5&&!pkr?tr('模式圧力','Model','模拟压力'):tank,95,36,21,white,148)
+  text(ending?(p>=101325?tr('大気圧','Atmosphere','大气压'):rv&&tween?tr('圧力低下 ↓','Falling ↓','压力下降 ↓'):tr('減圧','Low pressure','低压')):fmt(p),242,36,24,mint,145)
+  text(ending?'RP  '+(rp?'ON':'OFF'):pkr?'PKR  '+fmt(p):'TG  '+(rp&&fv?fmt(tg):'—'),451,36,21,white,238)
+  pipe([[110,222],[110,332],[342,332]],slow)
+  pipe([[322,151],[483,151]],fast)
+  pipe([[483,151],[483,270],[342,270],[342,332]],back)
+  pipe([[342,332],[543,332]],rp&&(rv||fv))
+  rect(25,77,306,155,34,'#637e99','#c9dfed',4)
+  const fill=c.createLinearGradient(0,84,0,224);fill.addColorStop(0,'rgb('+rgb+')');fill.addColorStop(1,'rgb('+rgb.map(x=>Math.round(x*.62))+')')
+  rect(34,86,288,137,26,fill,ink,3)
+  const count=Math.round(6+146*density*density)
+  for(let i=0;i<count;i++){
+   const [u,v,a,s]=particles[i],x=54+248*bounce(u+Math.cos(a)*gas*s/248),y=101+106*bounce(v+Math.sin(a)*gas*s/106)
+   dot(x,y,3.7,'#ffffffdf');dot(x+3,y-3,2.4,'#b8efff')
+  }
+  if(slow||fast){
+   for(let i=0;i<5;i++){
+    const f=(gas*.87+i/5)%1
+    dot(fast?225+102*f:110+Math.sin(i*5)*(1-f)*64,fast?151+Math.sin(i*5)*(1-f)*55:158+72*f,4,mint)
+   }
+  }
+  if(lv){
+   pipe([[5,153],[63,153]],true)
+   rect(20,101,46,31,8,ink);text('LV',43,117,20,white)
+   for(let i=0;i<6;i++)dot(46+120*((gas*.8+i/6)%1),153+Math.sin(i*5)*23,4,mint)
+  }
+  rect(77,131,202,44,14,'#071832c9')
+  text(lv?tr('大気開放','Venting','放气'):fast?(p>.1?tr('排気中','Pumping','排气中'):high):slow?rough:tr('隔離中','Isolated','已隔离'),178,154,23,white,185)
+  valve('MV',385,151,true,0,-40);valve('FV',483,222,false,46,0);valve('RV',110,282,false,48,0)
+  rotor(483,151,40,rot,tmp,'TMP');text('TMP',483,87,23,tmp?mint:white)
+  rotor(434,332,32,rp?phase/36:0,rp,'RP');text('RP',434,390,22,rp?mint:white)
+  text('▶',553,332,24,rp?mint:white)
+  text(rough,219,301,20,slow?mint:'#adbed4',112)
+  text(tr('赤い線 ＝ 閉　 緑の点 ＝ 開','Red bar = shut   Green dot = open','红线＝关闭　绿点＝打开'),184,389,20,white,345)
+  requestAnimationFrame(draw)
+ }
+ key.textContent=tr('模式図 ｜ 橙 → 水色 → 青の順に低圧。粒の数・時間は模式的です。','Model · Orange → teal → blue as pressure falls. Dots and time are illustrative.','示意图 ｜ 橙 → 青 → 蓝表示压力降低。粒子数量与时间仅为示意。')
+ canvas.setAttribute('aria-label',tr('粗引きはRVからRPへ。高真空排気はMVからTMP、FV、RPへ。','Roughing via RV to RP. High vacuum via MV, TMP, FV and RP.','粗抽经RV到RP，高真空经MV、TMP、FV到RP。'))
+ requestAnimationFrame(draw)
+ function change(id,ms){
+  if(ms>1000&&['RV','TMP','MV','FV'].includes(id)&&overlay.getBoundingClientRect().top<0)overlay.scrollIntoView({block:'start'})
+  const k=id.toLowerCase()
+  if(k==='check')return
+  model[k]=!model[k];model.focus=''
+  function ramp(k,to){tween={k,from:model[k],to,start:performance.now(),ms}}
+  if(k==='fv'&&model.fv&&stage===0)ramp('tg',5)
+  if(k==='tmp'){ramp('tg',3);say(tr('羽根が分子を出口へ送るケロ。MVはまだ閉じているから、炉内の圧力は変わらないケロ','The blades drive molecules out. MV is shut, so chamber pressure stays the same, kero!','叶片把分子推向出口。MV还没开，炉内压力不变呱！'))}
+  if(k==='rv'&&model.rv){ramp('p',48);if(ending)return;say(tr('RVからRPへ気体が流れるケロ。ここではTMPを通らずに粗引きするケロ','Gas flows through RV to RP, bypassing the TMP during roughing, kero!','气体经过RV进入RP，粗抽时绕过TMP呱！'))}
+  if(k==='mv'){ramp('p',.0005);say(tr('分子が高速の羽根に当たると、出口側に飛びやすくなるケロ。送り出した気体はRPが排気するケロ','Fast blades steer molecules toward the outlet. RP removes the gas downstream, kero!','高速叶片使分子更容易飞向出口，再由RP排出呱！'))}
+ }
+ function stopStep(step){
+  if(owner!==t)return
+  if(step===1){
+   model.pkr=false;state.pressure='OFF';hud()
+   say(tr('PKRを切っても排気は続くケロ。緑の点が気体の通り道だケロ','Switching off PKR does not stop pumping. Green dots show the flow, kero!','关闭PKR后仍在抽气。绿色点表示气流方向呱！'))
+  }else if(step===2){
+   model.mv=false
+   say(tr('MVが閉じて炉内とTMPが切り離されたケロ。炉内はまだ真空だケロ','MV isolates the chamber from TMP. The chamber is still under vacuum, kero!','MV已关闭，炉内与TMP隔离，仍保持真空呱！'))
+  }else{
+   if(overlay.getBoundingClientRect().top<0)overlay.scrollIntoView({block:'start'})
+   $('hint').hidden=true;box.innerHTML='';box.className='';say(owner.why)
+   coast=performance.now()+3300
+   title('TMP STOP',tr('TMPが減速中…','TMP is slowing down…','TMP正在减速…'))
+   statusLine(tr('約25分の待機を早送り中','About 25 minutes, sped up','快进约25分钟的等待时间'))
+   vacTimer=setTimeout(()=>{
+    if(t!==owner)return
+    model.tmp=false;model.fv=false;model.lv=true
+    tween={k:'p',from:model.p,to:101325,start:performance.now(),ms:3100}
+    title('FV → LV',tr('TMP停止確認 → FV閉止 → LV開放','TMP stopped → FV closed → LV open','确认TMP停止 → 关闭FV → 打开LV'))
+    statusLine(tr('空気が入り、大気圧に戻るよ。','Air enters and pressure rises.','空气进入，压力回升。'))
+    say(tr('LVを開くと外から空気が入り、炉内と外の圧力差が小さくなるケロ','Air enters through LV and the pressure difference falls, kero!','空气从LV进入，内外压差逐渐减小呱！'))
+    vacTimer=setTimeout(()=>{if(t===owner)pass()},3400)
+   },3300)
+  }
+ }
+ return {model,change,stopStep}
+}
+// END MODEL
 function vacuum(){
  const owner=t,stage=tasks.filter(task=>task.n===2).indexOf(t)
+ const lab=pumpLab(stage)
  const steps=[
  [['check','全バルブが閉じていることを確認'],['RP','RPの電源をタップして起動'],['FV','FVをタッチしてゆっくり回そう',0,'TG 排気中 → 約5 Pa']],
  [['TMP','TG 約5 Pa。TMPをタップして起動',0,'TMP 起動中 → NORMAL'],['check','NORMALとTG 約3 Paを確認']],
- [['FV','TG 約3 Pa。FVを閉じる'],['RV','RVをタッチして少しずつ開こう',0]],
+ [['FV','TG 約3 Pa。FVを閉じる'],['RV','RVをタッチして少しずつ開こう',0,'RV → RP']],
  [['PKR','PKRの▲を長押しして測定開始',850,'PKR 測定中 → 48 Pa']],
  [['RV','PKR 50 Pa以下を確認。RVを閉じる'],['FV','FVを開く'],['MV','MVをタッチしてゆっくり開こう',0,'高真空排気 → 5×10⁻⁴ Pa']],
 
@@ -470,13 +632,14 @@ function vacuum(){
  const states={RP:stage?'運転中':'停止',TMP:stage>=2?'NORMAL':'停止',PKR:stage>=4?'入':'切',FV:stage===1||stage===2?'開':'閉',RV:stage===3||stage===4?'開':'閉',MV:'閉',LV:'閉',gas:'閉',check:'全閉確認',input:'ON・放射温度',output:'OFF・FB制御'}
  const ids=['RP','TMP','PKR','FV','RV','MV','LV','gas','check']
  const names={gas:'ガス供給',check:'確認',input:'入力切替',output:'出力切替'}
- let lcd=state.meter+'　'+state.pressure
+ let lcd=stage===0?'TG  —':state.meter+'　'+state.pressure
  if(stage===0)statusLine('台座・石英管・白リング・円盤を戻し、対角に均等に締めてランプを戻したよ。')
 
  if(stage===1)states.check='運転確認';else if(stage>1)states.check='確認済'
  $('hint').onclick=()=>msg(t.h,true)
  function display(){
  const [key,guide,hold,wait]=steps[at]
+ lab.model.focus=key
  box.innerHTML='';box.className='vac'
  title('真空引き ｜ '+(stage+1)+' / 5',guide)
  const screen=document.createElement('div');screen.className='lcd';screen.textContent=lcd;box.append(screen)
@@ -510,7 +673,13 @@ function vacuum(){
  if(stage===1){state.pressure='約3 Pa';hud();lcd='NORMAL ｜ TG 約3 Pa'}
  display()
  }
- if(wait){screen.textContent=wait;b.innerHTML='動作中';vacTimer=setTimeout(next,1200)}else next()
+ const ms=key==='MV'?5300:key==='RV'?3300:key==='PKR'?850:2000
+ lab.change(key,ms)
+ if(wait){
+  screen.textContent=wait;b.innerHTML='動作中'
+  if(key==='MV'||key==='RV'){title('真空引き',key==='MV'?'MV → TMP → FV → RP':'RV → RP');statusLine('');msg('')}
+  vacTimer=setTimeout(()=>{if(owner!==t)return;next()},ms+120)
+ }else next()
  }
  let timer=null,begin
  function stop(){clearInterval(timer);timer=null;b.style.setProperty('--fill','0%')}
@@ -607,27 +776,35 @@ function lampCheck(){
  msg('緑の点灯はゲーム上の表示です。',true)
 }
 function finalPump(){
- const owner=t
+ const owner=t,lab=pumpLab(6)
+ function control(label,fn){
+  box.innerHTML='';box.className=''
+  btn(label,()=>{if(owner!==t)return;tone([590,760]);fn()},'gold')
+ }
  function rv(open){
- title('写真で排気操作',open?'写真のRVをタッチして開こう。':'5分経過。写真のRVをタッチして閉じよう。')
+ lab.model.focus='RV';title('終了時の排気',open?'RV を開く':'RV を閉じる')
  statusLine(open?(g?'大気開放と試料回収が完了。試料台も戻したよ。':'約25分の待機を短縮。TMP停止を確認し、FV閉止・大気開放・試料回収まで完了！'):'排気が済んだよ。RPを停止する前にRVを閉じよう。')
  msg(open?'試料台を戻し、MV・FV・LV・ガス供給の全閉を確認済み。RVを開いて5分間排気します。':'ゲーム内で待ち時間を短縮しています。',true)
- photoButton(24,'粗引きバルブ',open?'RV を開く':'RV を閉じる',()=>{
+ control(open?'RV を開く':'RV を閉じる',()=>{
  wheel(false,false,{name:'RV',open,finish:()=>{
  $('hint').onclick=()=>msg(owner.h,true)
- if(!open)return rp()
+ lab.change('RV',open?5200:0);if(!open)return rp()
  $('hint').hidden=true
- title('粗引き中','RV 開 ｜ 5分間の排気を早送り中')
+ title('粗引き中','RV 開 ｜ 5分間の排気を早送り中');statusLine('RV → RP');msg('ゲーム内で待ち時間を短縮しています。',true)
  box.innerHTML='<div class="pumpTime"><span></span></div>';box.className=''
  state.pressure='排気中';hud()
- vacTimer=setTimeout(()=>{if(t!==owner)return;$('hint').hidden=false;state.pressure='排気済';hud();rv(false)},2000)
+ vacTimer=setTimeout(()=>{if(t!==owner)return;$('hint').hidden=false;state.pressure='排気済';hud();rv(false)},5350)
  }})
  })
  }
  function rp(){
- title('写真で排気操作','RVを閉じました。RPを停止しよう。')
+ lab.model.focus='RP';statusLine('');title('終了時の排気','RVを閉じました。RPを停止しよう。')
  msg('RV 閉 ｜ RP 運転中',true)
- photoButton(61,'真空ポンプ操作盤','RP 停止',pass)
+ control('RP 停止',()=>{
+ lab.model.rp=false;lab.model.focus='';box.innerHTML='';msg('');title('終了時の排気','RP OFF')
+ if($('overlay').getBoundingClientRect().top<0)$('overlay').scrollIntoView({block:'start'})
+ vacTimer=setTimeout(()=>{if(owner===t)pass()},1100)
+ })
  }
  rv(true)
 }
@@ -826,14 +1003,14 @@ if(t.cap==='Final pump-down')return finalPump()
 if(t.cap==='System power')return shutdownPC()
 if(t.cap==='Pre-run check')statusLine('I checked the PTN and all segments, then switched on the heater and green light.')
 if(t.cap==='Cooling')statusLine('Program complete. Trend, heater and green light are off. Mode set to RESET.')
-if(t.cap==='Stop pumping')return seq(['Hold PKR ▼','Close MV','TMP STOP'])
+if(t.cap==='Stop pumping')return seq(['Hold PKR ▼','Close MV','TMP STOP'],t.q,pumpLab(5).stopStep)
 if(t.a.includes(' → ')&&t.a.split(' → ').length>=3)return seq(t.a.split(' → '))
 title('Choose the next step',t.q)
 shuffle([0,1,2]).forEach((v,i)=>{let l='ABC'[i],a=[t.a,t.b,t.c][v],b=btn('<kbd>'+l+'</kbd>'+a,x=>{if(v){x.disabled=true;wrong(a)}else pass()})
 })
 }
-function seq(list,q=t.q){let step=0;title('Sequence challenge',q);box.className='grid';let tracker=document.createElement('div');tracker.style.gridColumn='1/-1';tracker.textContent='Choose the first action';box.append(tracker)
-shuffle(list).forEach(s=>btn(s,b=>{if(list[step]!==s){wrong(s);return}b.disabled=true;b.className='active';b.textContent=++step+'．'+s;tracker.textContent=step+' / '+list.length+' ✓ '+s;msg('');if(step===list.length)pass();else tone([392+step*88])}))
+function seq(list,q=t.q,onStep=null){let step=0;title('Sequence challenge',q);box.className='grid';let tracker=document.createElement('div');tracker.style.gridColumn='1/-1';tracker.textContent='Choose the first action';box.append(tracker)
+shuffle(list).forEach(s=>btn(s,b=>{if(list[step]!==s){wrong(s);return}b.disabled=true;b.className='active';b.textContent=++step+'．'+s;tracker.textContent=step+' / '+list.length+' ✓ '+s;msg('');if(onStep)onStep(step);else if(step===list.length)pass();else tone([392+step*88])}))
 $('hint').onclick=()=>msg('Next, select “'+list[step]+'”.',true)}
 function switches(){title('Set the switches','Tap the two switches to set the input and output.');let a=[false,true];['Input','Output'].forEach((s,i)=>{function paint(b){b.textContent=s+' switch '+(a[i]?'● ON':'○ OFF')+' '+(i?a[i]?'':'Feedback':a[i]?'Pyrometer':'Thermocouple');b.className=a[i]?'active':''}paint(btn('',b=>{a[i]=!a[i];paint(b);tone([440])}))});btn('Check settings',()=>a[0]&&!a[1]?pass():wrong('Input '+a[0]+' / Output '+a[1]),'gold')}
 function assemble(){title('Place the sample','The marks and grooves face up. Where should the sample go?')
@@ -950,12 +1127,169 @@ function wheel(water,lv=false,valve=null){
  $('hint').onclick=()=>msg(valve?(valve.open?'Turn counterclockwise until the gauge fills.':'Turn clockwise until the gauge returns to zero.'):lv?'The game uses 3 turns each way. On the actual unit, verify atmospheric pressure before closing LV.':water?'Trace the rim. The game accepts 8–9 turns. On the actual unit, back off about one turn from fully open.':'Trace the rim. The 20 turns are for the game.',true)
  update(0)
 }
+// PUMP MODEL
+function pumpLab(stage){
+ const overlay=$('overlay'),lang=document.documentElement.lang
+ const tr=(ja,en,zh)=>lang==='ja'?ja:lang==='en'?en:zh
+ const tank=tr('チャンバー','Chamber','真空室'),rough=tr('粗引き','Roughing','粗抽'),high=tr('高真空','High vacuum','高真空')
+ overlay.className='pumpMap'
+ overlay.innerHTML='<canvas width="1200" height="840" role="img"></canvas><div class="mapKey"></div>'
+ const canvas=overlay.firstChild,c=canvas.getContext('2d'),key=overlay.lastChild
+ c.scale(2,2)
+ const model={rp:stage>0,tmp:stage>=2,rv:stage>=3,fv:stage===1||stage===2,mv:false,pkr:stage===4,
+  p:stage>=3?48:101325,tg:stage>=2?3:stage?5:101325,focus:'',lv:false}
+ const owner=t,ending=stage===6
+ if(stage===5)Object.assign(model,{rv:false,mv:true,fv:true,pkr:true,p:.0005})
+ if(ending)Object.assign(model,{rv:false,tmp:false,p:101325})
+ let coast=0
+ if(stage===1)say(tr('TMPを起動しても、MVが閉じている間は炉内の気体は出ていかないケロ。羽根と圧力を見比べるケロ','With MV closed, starting TMP cannot evacuate the chamber. Watch the rotor and pressure, kero!','MV关闭时，启动TMP也抽不到炉内的气体。观察叶片和压力呱！'))
+ if(stage===0){state.meter='TG';state.pressure='—';hud()}
+ let tween,prev=0,phase=0,rot=0,gas=0
+ const ink='#112139',mint='#69f5cc',yellow='#ffce68',white='#f3faff'
+ function text(s,x,y,size=21,color=white,max=560){
+  c.fillStyle=color;c.font='bold '+size+'px system-ui,sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillText(s,x,y,max)
+ }
+ function rect(x,y,w,h,r,fill,line,width=2){
+  c.beginPath();c.roundRect(x,y,w,h,r);c.fillStyle=fill;c.fill()
+  if(line){c.lineWidth=width;c.strokeStyle=line;c.stroke()}
+ }
+ function dot(x,y,r,color){c.fillStyle=color;c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fill()}
+ function pipe(points,run){
+  c.beginPath();points.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y))
+  c.lineJoin='round';c.lineCap='round'
+  for(const [w,col] of [[24,'#738da7'],[16,run?'#105565':'#263950']]){
+   c.lineWidth=w;c.strokeStyle=col;c.stroke()
+  }
+  if(run){c.lineWidth=5;c.strokeStyle=mint;c.setLineDash([7,20]);c.lineDashOffset=-phase;c.stroke();c.setLineDash([])}
+ }
+ function valve(name,x,y,horizontal,dx,dy){
+  const open=model[name.toLowerCase()],target=model.focus===name
+  dot(x,y,23,target?yellow:'#91a5bb');dot(x,y,19,ink)
+  c.save();c.translate(x,y);if(horizontal)c.rotate(Math.PI/2)
+  if(open){rect(-14,-11,5,22,2,mint);rect(9,-11,5,22,2,mint);dot(0,0,4,mint)}
+  else rect(-15,-5,30,10,4,'#ff918e')
+  c.restore()
+  text(name,x+dx,y+dy,23,target?yellow:open?mint:white)
+ }
+ function rotor(x,y,r,angle,on,name){
+  dot(x,y,r+6,model.focus===name?yellow:'#91a5bb');dot(x,y,r,ink)
+  c.save();c.translate(x,y);c.rotate(angle)
+  const n=name==='TMP'?10:4
+  for(let i=0;i<n;i++){
+   c.rotate(2*Math.PI/n);c.beginPath();c.moveTo(-3,-6);c.lineTo(-7,6-r);c.quadraticCurveTo(2,-r+2,9,-r+9);c.lineTo(3,-6);c.fillStyle=on?mint:'#70859a';c.fill()
+  }
+  c.restore();dot(x,y,10,white);dot(x,y,5,ink)
+ }
+ const particles=Array.from({length:152},()=>[Math.random(),Math.random(),Math.random()*6.283,Math.random()*40+28])
+ const bounce=v=>1-Math.abs((v%2+2)%2-1)
+ const fmt=p=>p>=10000?(p/1000).toFixed(1)+' kPa':p>=1?Number(p.toPrecision(3))+' Pa':p.toExponential(1).replace(/\.0e/,'e').replace(/e-(\d+)/,(_,s)=>'×10⁻'+[...s].map(i=>'⁰¹²³⁴⁵⁶⁷⁸⁹'[i]).join(''))+' Pa'
+ function draw(now){
+  if(!canvas.isConnected)return
+  if(now-prev<31){requestAnimationFrame(draw);return}
+  const dt=Math.min(.06,(now-prev)/1000);prev=now
+  if(tween){
+   const f=Math.min(1,(now-tween.start)/tween.ms)
+   model[tween.k]=f===1?tween.to:Math.exp(Math.log(tween.from)*(1-f)+Math.log(tween.to)*f)
+   if(f===1)tween=null
+  }
+  const {p,tg,rv,mv,fv,rp,tmp,pkr,lv}=model
+  if(!pkr&&fv&&rp&&stage<2&&state.pressure!==fmt(tg)){state.meter='TG';state.pressure=fmt(tg);hud()}
+  if(pkr&&mv&&state.pressure!==fmt(p)){state.meter='PKR';state.pressure=fmt(p);hud()}
+  const fast=mv&&tmp&&fv&&rp,slow=rv&&rp,back=fv&&rp
+  phase+=dt*78;gas+=dt;if(tmp)rot+=dt*4*(coast?Math.max(0,(coast-now)/3300):1)
+  const log=Math.log10(p),density=Math.min(1,Math.max(0,(log+3.301)/8.307))
+  const tint=log>1.68?Math.min(1,(log-1.68)/3.325):0
+  const col=(a,b,t)=>a.map((x,i)=>Math.round(x+(b[i]-x)*t))
+  const blue=col([24,55,139],[23,154,174],Math.max(0,Math.min(1,(log+3.3)/4.98)))
+  const rgb=col(blue,[235,131,65],tint)
+  c.fillStyle=ink;c.fillRect(0,0,600,420)
+  for(let y=12;y<390;y+=24)for(let x=12;x<600;x+=24)dot(x,y,1.1,'#213550')
+  rect(14,12,572,46,14,'#233852')
+  text(stage===5&&!pkr?tr('模式圧力','Model','模拟压力'):tank,95,36,21,white,148)
+  text(ending?(p>=101325?tr('大気圧','Atmosphere','大气压'):rv&&tween?tr('圧力低下 ↓','Falling ↓','压力下降 ↓'):tr('減圧','Low pressure','低压')):fmt(p),242,36,24,mint,145)
+  text(ending?'RP  '+(rp?'ON':'OFF'):pkr?'PKR  '+fmt(p):'TG  '+(rp&&fv?fmt(tg):'—'),451,36,21,white,238)
+  pipe([[110,222],[110,332],[342,332]],slow)
+  pipe([[322,151],[483,151]],fast)
+  pipe([[483,151],[483,270],[342,270],[342,332]],back)
+  pipe([[342,332],[543,332]],rp&&(rv||fv))
+  rect(25,77,306,155,34,'#637e99','#c9dfed',4)
+  const fill=c.createLinearGradient(0,84,0,224);fill.addColorStop(0,'rgb('+rgb+')');fill.addColorStop(1,'rgb('+rgb.map(x=>Math.round(x*.62))+')')
+  rect(34,86,288,137,26,fill,ink,3)
+  const count=Math.round(6+146*density*density)
+  for(let i=0;i<count;i++){
+   const [u,v,a,s]=particles[i],x=54+248*bounce(u+Math.cos(a)*gas*s/248),y=101+106*bounce(v+Math.sin(a)*gas*s/106)
+   dot(x,y,3.7,'#ffffffdf');dot(x+3,y-3,2.4,'#b8efff')
+  }
+  if(slow||fast){
+   for(let i=0;i<5;i++){
+    const f=(gas*.87+i/5)%1
+    dot(fast?225+102*f:110+Math.sin(i*5)*(1-f)*64,fast?151+Math.sin(i*5)*(1-f)*55:158+72*f,4,mint)
+   }
+  }
+  if(lv){
+   pipe([[5,153],[63,153]],true)
+   rect(20,101,46,31,8,ink);text('LV',43,117,20,white)
+   for(let i=0;i<6;i++)dot(46+120*((gas*.8+i/6)%1),153+Math.sin(i*5)*23,4,mint)
+  }
+  rect(77,131,202,44,14,'#071832c9')
+  text(lv?tr('大気開放','Venting','放气'):fast?(p>.1?tr('排気中','Pumping','排气中'):high):slow?rough:tr('隔離中','Isolated','已隔离'),178,154,23,white,185)
+  valve('MV',385,151,true,0,-40);valve('FV',483,222,false,46,0);valve('RV',110,282,false,48,0)
+  rotor(483,151,40,rot,tmp,'TMP');text('TMP',483,87,23,tmp?mint:white)
+  rotor(434,332,32,rp?phase/36:0,rp,'RP');text('RP',434,390,22,rp?mint:white)
+  text('▶',553,332,24,rp?mint:white)
+  text(rough,219,301,20,slow?mint:'#adbed4',112)
+  text(tr('赤い線 ＝ 閉  緑の点 ＝ 開','Red bar = shut   Green dot = open','红线＝关闭 绿点＝打开'),184,389,20,white,345)
+  requestAnimationFrame(draw)
+ }
+ key.textContent=tr('模式図 · 橙 → 水色 → 青の順に低圧。粒の数・時間は模式的です。','Model · Orange → teal → blue as pressure falls. Dots and time are illustrative.','示意图 · 橙 → 青 → 蓝表示压力降低。粒子数量与时间仅为示意。')
+ canvas.setAttribute('aria-label',tr('粗引きはRVからRPへ。高真空排気はMVからTMP、FV、RPへ。','Roughing via RV to RP. High vacuum via MV, TMP, FV and RP.','粗抽经RV到RP，高真空经MV、TMP、FV到RP。'))
+ requestAnimationFrame(draw)
+ function change(id,ms){
+  if(ms>1000&&['RV','TMP','MV','FV'].includes(id)&&overlay.getBoundingClientRect().top<0)overlay.scrollIntoView({block:'start'})
+  const k=id.toLowerCase()
+  if(k==='check')return
+  model[k]=!model[k];model.focus=''
+  function ramp(k,to){tween={k,from:model[k],to,start:performance.now(),ms}}
+  if(k==='fv'&&model.fv&&stage===0)ramp('tg',5)
+  if(k==='tmp'){ramp('tg',3);say(tr('羽根が分子を出口へ送るケロ。MVはまだ閉じているから、炉内の圧力は変わらないケロ','The blades drive molecules out. MV is shut, so chamber pressure stays the same, kero!','叶片把分子推向出口。MV还没开，炉内压力不变呱！'))}
+  if(k==='rv'&&model.rv){ramp('p',48);if(ending)return;say(tr('RVからRPへ気体が流れるケロ。ここではTMPを通らずに粗引きするケロ','Gas flows through RV to RP, bypassing the TMP during roughing, kero!','气体经过RV进入RP，粗抽时绕过TMP呱！'))}
+  if(k==='mv'){ramp('p',.0005);say(tr('分子が高速の羽根に当たると、出口側に飛びやすくなるケロ。送り出した気体はRPが排気するケロ','Fast blades steer molecules toward the outlet. RP removes the gas downstream, kero!','高速叶片使分子更容易飞向出口，再由RP排出呱！'))}
+ }
+ function stopStep(step){
+  if(owner!==t)return
+  if(step===1){
+   model.pkr=false;state.pressure='OFF';hud()
+   say(tr('PKRを切っても排気は続くケロ。緑の点が気体の通り道だケロ','Switching off PKR does not stop pumping. Green dots show the flow, kero!','关闭PKR后仍在抽气。绿色点表示气流方向呱！'))
+  }else if(step===2){
+   model.mv=false
+   say(tr('MVが閉じて炉内とTMPが切り離されたケロ。炉内はまだ真空だケロ','MV isolates the chamber from TMP. The chamber is still under vacuum, kero!','MV已关闭，炉内与TMP隔离，仍保持真空呱！'))
+  }else{
+   if(overlay.getBoundingClientRect().top<0)overlay.scrollIntoView({block:'start'})
+   $('hint').hidden=true;box.innerHTML='';box.className='';say(owner.why)
+   coast=performance.now()+3300
+   title('TMP STOP',tr('TMPが減速中…','TMP is slowing down…','TMP正在减速…'))
+   statusLine(tr('約25分の待機を早送り中','About 25 minutes, sped up','快进约25分钟的等待时间'))
+   vacTimer=setTimeout(()=>{
+    if(t!==owner)return
+    model.tmp=false;model.fv=false;model.lv=true
+    tween={k:'p',from:model.p,to:101325,start:performance.now(),ms:3100}
+    title('FV → LV',tr('TMP停止確認 → FV閉止 → LV開放','TMP stopped → FV closed → LV open','确认TMP停止 → 关闭FV → 打开LV'))
+    statusLine(tr('空気が入り、大気圧に戻るよ。','Air enters and pressure rises.','空气进入，压力回升。'))
+    say(tr('LVを開くと外から空気が入り、炉内と外の圧力差が小さくなるケロ','Air enters through LV and the pressure difference falls, kero!','空气从LV进入，内外压差逐渐减小呱！'))
+    vacTimer=setTimeout(()=>{if(t===owner)pass()},3400)
+   },3300)
+  }
+ }
+ return {model,change,stopStep}
+}
+// END MODEL
 function vacuum(){
  const owner=t,stage=tasks.filter(task=>task.n===2).indexOf(t)
+ const lab=pumpLab(stage)
  const steps=[
  [['check','Check that every valve is closed'],['RP','Tap RP to start the pump'],['FV','Tap FV and turn it slowly',0,'TG · Pumping → ≈5 Pa']],
  [['TMP','TG ≈5 Pa. Tap TMP to start.',0,'TMP starting → NORMAL'],['check','Check NORMAL and TG ≈3 Pa']],
- [['FV','TG ≈3 Pa. Close FV.'],['RV','Tap RV and open it gradually.',0]],
+ [['FV','TG ≈3 Pa. Close FV.'],['RV','Tap RV and open it gradually.',0,'RV → RP']],
  [['PKR','Hold ▲ on PKR to measure pressure.',850,'PKR reading → 48 Pa']],
  [['RV','PKR is at or below 50 Pa. Close RV.'],['FV','Open FV'],['MV','Tap MV and open it slowly.',0,'High vacuum → 5×10⁻⁴ Pa']],
 
@@ -964,13 +1298,14 @@ function vacuum(){
  const states={RP:stage?'Running':'Stopped',TMP:stage>=2?'NORMAL':'Stopped',PKR:stage>=4?'On':'Off',FV:stage===1||stage===2?'Open':'Closed',RV:stage===3||stage===4?'Open':'Closed',MV:'Closed',LV:'Closed',gas:'Closed',check:'All closed',input:'ON · Pyrometer',output:'OFF · Feedback'}
  const ids=['RP','TMP','PKR','FV','RV','MV','LV','gas','check']
  const names={gas:'Gas',check:'Check',input:'Input selector',output:'Output selector'}
- let lcd=state.meter+' '+state.pressure
+ let lcd=stage===0?'TG  —':state.meter+' '+state.pressure
  if(stage===0)statusLine('Holder, tube, ring and disk back in place. I tightened opposite screws evenly and returned the lamp.')
 
  if(stage===1)states.check='Check run';else if(stage>1)states.check='Checked'
  $('hint').onclick=()=>msg(t.h,true)
  function display(){
  const [key,guide,hold,wait]=steps[at]
+ lab.model.focus=key
  box.innerHTML='';box.className='vac'
  title('Vacuum · '+(stage+1)+' / 5',guide)
  const screen=document.createElement('div');screen.className='lcd';screen.textContent=lcd;box.append(screen)
@@ -1004,7 +1339,13 @@ function vacuum(){
  if(stage===1){state.pressure='≈3 Pa';hud();lcd='NORMAL · TG ≈3 Pa'}
  display()
  }
- if(wait){screen.textContent=wait;b.innerHTML='Busy';vacTimer=setTimeout(next,1200)}else next()
+ const ms=key==='MV'?5300:key==='RV'?3300:key==='PKR'?850:2000
+ lab.change(key,ms)
+ if(wait){
+  screen.textContent=wait;b.innerHTML='Busy'
+  if(key==='MV'||key==='RV'){title('Vacuum',key==='MV'?'MV → TMP → FV → RP':'RV → RP');statusLine('');msg('')}
+  vacTimer=setTimeout(()=>{if(owner!==t)return;next()},ms+120)
+ }else next()
  }
  let timer=null,begin
  function stop(){clearInterval(timer);timer=null;b.style.setProperty('--fill','0%')}
@@ -1101,27 +1442,35 @@ function lampCheck(){
  msg('The glow is simulated.',true)
 }
 function finalPump(){
- const owner=t
+ const owner=t,lab=pumpLab(6)
+ function control(label,fn){
+  box.innerHTML='';box.className=''
+  btn(label,()=>{if(owner!==t)return;tone([590,760]);fn()},'gold')
+ }
  function rv(open){
- title('Pump controls',open?'Tap RV in the photo to open it.':'Five minutes have passed. Tap RV to close it.')
+ lab.model.focus='RV';title('Final pump-down',open?'Open RV':'Close RV')
  statusLine(open?(g?'Vented, sample retrieved and holder replaced.':'We skipped the 25-minute wait. TMP stopped, FV closed, chamber vented and sample retrieved.'):'Pump-down complete. Close RV before stopping RP.')
  msg(open?'Holder back in place. MV, FV, LV and gas supply closed. Open RV and pump for 5 minutes.':'The game shortens the wait.',true)
- photoButton(24,'Roughing valve',open?'Open RV':'Close RV',()=>{
+ control(open?'Open RV':'Close RV',()=>{
  wheel(false,false,{name:'RV',open,finish:()=>{
  $('hint').onclick=()=>msg(owner.h,true)
- if(!open)return rp()
+ lab.change('RV',open?5200:0);if(!open)return rp()
  $('hint').hidden=true
- title('Roughing','RV open · 5 minutes in fast forward')
+ title('Roughing','RV open · 5 minutes in fast forward');statusLine('RV → RP');msg('The game shortens the wait.',true)
  box.innerHTML='<div class="pumpTime"><span></span></div>';box.className=''
  state.pressure='Pumping';hud()
- vacTimer=setTimeout(()=>{if(t!==owner)return;$('hint').hidden=false;state.pressure='Evacuated';hud();rv(false)},2000)
+ vacTimer=setTimeout(()=>{if(t!==owner)return;$('hint').hidden=false;state.pressure='Evacuated';hud();rv(false)},5350)
  }})
  })
  }
  function rp(){
- title('Pump controls','RV closed. Stop RP.')
+ lab.model.focus='RP';statusLine('');title('Final pump-down','RV closed. Stop RP.')
  msg('RV closed · RP running',true)
- photoButton(61,'Pump panel','Stop RP',pass)
+ control('Stop RP',()=>{
+ lab.model.rp=false;lab.model.focus='';box.innerHTML='';msg('');title('Final pump-down','RP OFF')
+ if($('overlay').getBoundingClientRect().top<0)$('overlay').scrollIntoView({block:'start'})
+ vacTimer=setTimeout(()=>{if(owner===t)pass()},1100)
+ })
  }
  rv(true)
 }
@@ -1320,14 +1669,14 @@ if(t.cap==='结束排气')return finalPump()
 if(t.cap==='设备电源')return shutdownPC()
 if(t.cap==='运行前检查')statusLine('已确认PTN和各程序段，开启了加热器和绿灯。')
 if(t.cap==='冷却等待')statusLine('程序完成。已关闭趋势图、加热器和绿灯，并切换至RESET。')
-if(t.cap==='停止抽真空')return seq(['长按PKR ▼','关闭MV','TMP STOP'])
+if(t.cap==='停止抽真空')return seq(['长按PKR ▼','关闭MV','TMP STOP'],t.q,pumpLab(5).stopStep)
 if(t.a.includes(' → ')&&t.a.split(' → ').length>=3)return seq(t.a.split(' → '))
 title('选择下一步',t.q)
 shuffle([0,1,2]).forEach((v,i)=>{let l='ABC'[i],a=[t.a,t.b,t.c][v],b=btn('<kbd>'+l+'</kbd>'+a,x=>{if(v){x.disabled=true;wrong(a)}else pass()})
 })
 }
-function seq(list,q=t.q){let step=0;title('顺序挑战',q);box.className='grid';let tracker=document.createElement('div');tracker.style.gridColumn='1/-1';tracker.textContent='选择第一步';box.append(tracker)
-shuffle(list).forEach(s=>btn(s,b=>{if(list[step]!==s){wrong(s);return}b.disabled=true;b.className='active';b.textContent=++step+'．'+s;tracker.textContent=step+' / '+list.length+'　✓ '+s;msg('');if(step===list.length)pass();else tone([392+step*88])}))
+function seq(list,q=t.q,onStep=null){let step=0;title('顺序挑战',q);box.className='grid';let tracker=document.createElement('div');tracker.style.gridColumn='1/-1';tracker.textContent='选择第一步';box.append(tracker)
+shuffle(list).forEach(s=>btn(s,b=>{if(list[step]!==s){wrong(s);return}b.disabled=true;b.className='active';b.textContent=++step+'．'+s;tracker.textContent=step+' / '+list.length+'　✓ '+s;msg('');if(onStep)onStep(step);else if(step===list.length)pass();else tone([392+step*88])}))
 $('hint').onclick=()=>msg('下一步请选择「'+list[step]+'」。',true)}
 function switches(){title('切换开关','点击两个开关，设置正确的输入和输出。');let a=[false,true];['输入','输出'].forEach((s,i)=>{function paint(b){b.textContent=s+'切换　'+(a[i]?'● ON':'○ OFF')+'　'+(i?a[i]?'':'反馈控制':a[i]?'辐射温度':'热电偶');b.className=a[i]?'active':''}paint(btn('',b=>{a[i]=!a[i];paint(b);tone([440])}))});btn('确认设置',()=>a[0]&&!a[1]?pass():wrong('输入 '+a[0]+' / 输出 '+a[1]),'gold')}
 function assemble(){title('放置样品','有印痕和凹槽的面已朝上。样品应该放在哪里？')
@@ -1444,12 +1793,169 @@ function wheel(water,lv=false,valve=null){
  $('hint').onclick=()=>msg(valve?(valve.open?'逆时针转动，直到进度条填满。':'顺时针转动，直到进度条归零。'):lv?'游戏中开关各转3圈。实际操作时请确认已恢复大气压后再关闭LV。':water?'沿外圈转动。游戏判定为8至9圈，实际操作时全开后回转约一圈。':'沿外圈转动。20圈仅用于游戏。',true)
  update(0)
 }
+// PUMP MODEL
+function pumpLab(stage){
+ const overlay=$('overlay'),lang=document.documentElement.lang
+ const tr=(ja,en,zh)=>lang==='ja'?ja:lang==='en'?en:zh
+ const tank=tr('チャンバー','Chamber','真空室'),rough=tr('粗引き','Roughing','粗抽'),high=tr('高真空','High vacuum','高真空')
+ overlay.className='pumpMap'
+ overlay.innerHTML='<canvas width="1200" height="840" role="img"></canvas><div class="mapKey"></div>'
+ const canvas=overlay.firstChild,c=canvas.getContext('2d'),key=overlay.lastChild
+ c.scale(2,2)
+ const model={rp:stage>0,tmp:stage>=2,rv:stage>=3,fv:stage===1||stage===2,mv:false,pkr:stage===4,
+  p:stage>=3?48:101325,tg:stage>=2?3:stage?5:101325,focus:'',lv:false}
+ const owner=t,ending=stage===6
+ if(stage===5)Object.assign(model,{rv:false,mv:true,fv:true,pkr:true,p:.0005})
+ if(ending)Object.assign(model,{rv:false,tmp:false,p:101325})
+ let coast=0
+ if(stage===1)say(tr('TMPを起動しても、MVが閉じている間は炉内の気体は出ていかないケロ。羽根と圧力を見比べるケロ','With MV closed, starting TMP cannot evacuate the chamber. Watch the rotor and pressure, kero!','MV关闭时，启动TMP也抽不到炉内的气体。观察叶片和压力呱！'))
+ if(stage===0){state.meter='TG';state.pressure='—';hud()}
+ let tween,prev=0,phase=0,rot=0,gas=0
+ const ink='#112139',mint='#69f5cc',yellow='#ffce68',white='#f3faff'
+ function text(s,x,y,size=21,color=white,max=560){
+  c.fillStyle=color;c.font='bold '+size+'px system-ui,sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillText(s,x,y,max)
+ }
+ function rect(x,y,w,h,r,fill,line,width=2){
+  c.beginPath();c.roundRect(x,y,w,h,r);c.fillStyle=fill;c.fill()
+  if(line){c.lineWidth=width;c.strokeStyle=line;c.stroke()}
+ }
+ function dot(x,y,r,color){c.fillStyle=color;c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fill()}
+ function pipe(points,run){
+  c.beginPath();points.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y))
+  c.lineJoin='round';c.lineCap='round'
+  for(const [w,col] of [[24,'#738da7'],[16,run?'#105565':'#263950']]){
+   c.lineWidth=w;c.strokeStyle=col;c.stroke()
+  }
+  if(run){c.lineWidth=5;c.strokeStyle=mint;c.setLineDash([7,20]);c.lineDashOffset=-phase;c.stroke();c.setLineDash([])}
+ }
+ function valve(name,x,y,horizontal,dx,dy){
+  const open=model[name.toLowerCase()],target=model.focus===name
+  dot(x,y,23,target?yellow:'#91a5bb');dot(x,y,19,ink)
+  c.save();c.translate(x,y);if(horizontal)c.rotate(Math.PI/2)
+  if(open){rect(-14,-11,5,22,2,mint);rect(9,-11,5,22,2,mint);dot(0,0,4,mint)}
+  else rect(-15,-5,30,10,4,'#ff918e')
+  c.restore()
+  text(name,x+dx,y+dy,23,target?yellow:open?mint:white)
+ }
+ function rotor(x,y,r,angle,on,name){
+  dot(x,y,r+6,model.focus===name?yellow:'#91a5bb');dot(x,y,r,ink)
+  c.save();c.translate(x,y);c.rotate(angle)
+  const n=name==='TMP'?10:4
+  for(let i=0;i<n;i++){
+   c.rotate(2*Math.PI/n);c.beginPath();c.moveTo(-3,-6);c.lineTo(-7,6-r);c.quadraticCurveTo(2,-r+2,9,-r+9);c.lineTo(3,-6);c.fillStyle=on?mint:'#70859a';c.fill()
+  }
+  c.restore();dot(x,y,10,white);dot(x,y,5,ink)
+ }
+ const particles=Array.from({length:152},()=>[Math.random(),Math.random(),Math.random()*6.283,Math.random()*40+28])
+ const bounce=v=>1-Math.abs((v%2+2)%2-1)
+ const fmt=p=>p>=10000?(p/1000).toFixed(1)+' kPa':p>=1?Number(p.toPrecision(3))+' Pa':p.toExponential(1).replace(/\.0e/,'e').replace(/e-(\d+)/,(_,s)=>'×10⁻'+[...s].map(i=>'⁰¹²³⁴⁵⁶⁷⁸⁹'[i]).join(''))+' Pa'
+ function draw(now){
+  if(!canvas.isConnected)return
+  if(now-prev<31){requestAnimationFrame(draw);return}
+  const dt=Math.min(.06,(now-prev)/1000);prev=now
+  if(tween){
+   const f=Math.min(1,(now-tween.start)/tween.ms)
+   model[tween.k]=f===1?tween.to:Math.exp(Math.log(tween.from)*(1-f)+Math.log(tween.to)*f)
+   if(f===1)tween=null
+  }
+  const {p,tg,rv,mv,fv,rp,tmp,pkr,lv}=model
+  if(!pkr&&fv&&rp&&stage<2&&state.pressure!==fmt(tg)){state.meter='TG';state.pressure=fmt(tg);hud()}
+  if(pkr&&mv&&state.pressure!==fmt(p)){state.meter='PKR';state.pressure=fmt(p);hud()}
+  const fast=mv&&tmp&&fv&&rp,slow=rv&&rp,back=fv&&rp
+  phase+=dt*78;gas+=dt;if(tmp)rot+=dt*4*(coast?Math.max(0,(coast-now)/3300):1)
+  const log=Math.log10(p),density=Math.min(1,Math.max(0,(log+3.301)/8.307))
+  const tint=log>1.68?Math.min(1,(log-1.68)/3.325):0
+  const col=(a,b,t)=>a.map((x,i)=>Math.round(x+(b[i]-x)*t))
+  const blue=col([24,55,139],[23,154,174],Math.max(0,Math.min(1,(log+3.3)/4.98)))
+  const rgb=col(blue,[235,131,65],tint)
+  c.fillStyle=ink;c.fillRect(0,0,600,420)
+  for(let y=12;y<390;y+=24)for(let x=12;x<600;x+=24)dot(x,y,1.1,'#213550')
+  rect(14,12,572,46,14,'#233852')
+  text(stage===5&&!pkr?tr('模式圧力','Model','模拟压力'):tank,95,36,21,white,148)
+  text(ending?(p>=101325?tr('大気圧','Atmosphere','大气压'):rv&&tween?tr('圧力低下 ↓','Falling ↓','压力下降 ↓'):tr('減圧','Low pressure','低压')):fmt(p),242,36,24,mint,145)
+  text(ending?'RP  '+(rp?'ON':'OFF'):pkr?'PKR  '+fmt(p):'TG  '+(rp&&fv?fmt(tg):'—'),451,36,21,white,238)
+  pipe([[110,222],[110,332],[342,332]],slow)
+  pipe([[322,151],[483,151]],fast)
+  pipe([[483,151],[483,270],[342,270],[342,332]],back)
+  pipe([[342,332],[543,332]],rp&&(rv||fv))
+  rect(25,77,306,155,34,'#637e99','#c9dfed',4)
+  const fill=c.createLinearGradient(0,84,0,224);fill.addColorStop(0,'rgb('+rgb+')');fill.addColorStop(1,'rgb('+rgb.map(x=>Math.round(x*.62))+')')
+  rect(34,86,288,137,26,fill,ink,3)
+  const count=Math.round(6+146*density*density)
+  for(let i=0;i<count;i++){
+   const [u,v,a,s]=particles[i],x=54+248*bounce(u+Math.cos(a)*gas*s/248),y=101+106*bounce(v+Math.sin(a)*gas*s/106)
+   dot(x,y,3.7,'#ffffffdf');dot(x+3,y-3,2.4,'#b8efff')
+  }
+  if(slow||fast){
+   for(let i=0;i<5;i++){
+    const f=(gas*.87+i/5)%1
+    dot(fast?225+102*f:110+Math.sin(i*5)*(1-f)*64,fast?151+Math.sin(i*5)*(1-f)*55:158+72*f,4,mint)
+   }
+  }
+  if(lv){
+   pipe([[5,153],[63,153]],true)
+   rect(20,101,46,31,8,ink);text('LV',43,117,20,white)
+   for(let i=0;i<6;i++)dot(46+120*((gas*.8+i/6)%1),153+Math.sin(i*5)*23,4,mint)
+  }
+  rect(77,131,202,44,14,'#071832c9')
+  text(lv?tr('大気開放','Venting','放气'):fast?(p>.1?tr('排気中','Pumping','排气中'):high):slow?rough:tr('隔離中','Isolated','已隔离'),178,154,23,white,185)
+  valve('MV',385,151,true,0,-40);valve('FV',483,222,false,46,0);valve('RV',110,282,false,48,0)
+  rotor(483,151,40,rot,tmp,'TMP');text('TMP',483,87,23,tmp?mint:white)
+  rotor(434,332,32,rp?phase/36:0,rp,'RP');text('RP',434,390,22,rp?mint:white)
+  text('▶',553,332,24,rp?mint:white)
+  text(rough,219,301,20,slow?mint:'#adbed4',112)
+  text(tr('赤い線 ＝ 閉　 緑の点 ＝ 開','Red bar = shut   Green dot = open','红线＝关闭　绿点＝打开'),184,389,20,white,345)
+  requestAnimationFrame(draw)
+ }
+ key.textContent=tr('模式図 ｜ 橙 → 水色 → 青の順に低圧。粒の数・時間は模式的です。','Model · Orange → teal → blue as pressure falls. Dots and time are illustrative.','示意图 ｜ 橙 → 青 → 蓝表示压力降低。粒子数量与时间仅为示意。')
+ canvas.setAttribute('aria-label',tr('粗引きはRVからRPへ。高真空排気はMVからTMP、FV、RPへ。','Roughing via RV to RP. High vacuum via MV, TMP, FV and RP.','粗抽经RV到RP，高真空经MV、TMP、FV到RP。'))
+ requestAnimationFrame(draw)
+ function change(id,ms){
+  if(ms>1000&&['RV','TMP','MV','FV'].includes(id)&&overlay.getBoundingClientRect().top<0)overlay.scrollIntoView({block:'start'})
+  const k=id.toLowerCase()
+  if(k==='check')return
+  model[k]=!model[k];model.focus=''
+  function ramp(k,to){tween={k,from:model[k],to,start:performance.now(),ms}}
+  if(k==='fv'&&model.fv&&stage===0)ramp('tg',5)
+  if(k==='tmp'){ramp('tg',3);say(tr('羽根が分子を出口へ送るケロ。MVはまだ閉じているから、炉内の圧力は変わらないケロ','The blades drive molecules out. MV is shut, so chamber pressure stays the same, kero!','叶片把分子推向出口。MV还没开，炉内压力不变呱！'))}
+  if(k==='rv'&&model.rv){ramp('p',48);if(ending)return;say(tr('RVからRPへ気体が流れるケロ。ここではTMPを通らずに粗引きするケロ','Gas flows through RV to RP, bypassing the TMP during roughing, kero!','气体经过RV进入RP，粗抽时绕过TMP呱！'))}
+  if(k==='mv'){ramp('p',.0005);say(tr('分子が高速の羽根に当たると、出口側に飛びやすくなるケロ。送り出した気体はRPが排気するケロ','Fast blades steer molecules toward the outlet. RP removes the gas downstream, kero!','高速叶片使分子更容易飞向出口，再由RP排出呱！'))}
+ }
+ function stopStep(step){
+  if(owner!==t)return
+  if(step===1){
+   model.pkr=false;state.pressure='OFF';hud()
+   say(tr('PKRを切っても排気は続くケロ。緑の点が気体の通り道だケロ','Switching off PKR does not stop pumping. Green dots show the flow, kero!','关闭PKR后仍在抽气。绿色点表示气流方向呱！'))
+  }else if(step===2){
+   model.mv=false
+   say(tr('MVが閉じて炉内とTMPが切り離されたケロ。炉内はまだ真空だケロ','MV isolates the chamber from TMP. The chamber is still under vacuum, kero!','MV已关闭，炉内与TMP隔离，仍保持真空呱！'))
+  }else{
+   if(overlay.getBoundingClientRect().top<0)overlay.scrollIntoView({block:'start'})
+   $('hint').hidden=true;box.innerHTML='';box.className='';say(owner.why)
+   coast=performance.now()+3300
+   title('TMP STOP',tr('TMPが減速中…','TMP is slowing down…','TMP正在减速…'))
+   statusLine(tr('約25分の待機を早送り中','About 25 minutes, sped up','快进约25分钟的等待时间'))
+   vacTimer=setTimeout(()=>{
+    if(t!==owner)return
+    model.tmp=false;model.fv=false;model.lv=true
+    tween={k:'p',from:model.p,to:101325,start:performance.now(),ms:3100}
+    title('FV → LV',tr('TMP停止確認 → FV閉止 → LV開放','TMP stopped → FV closed → LV open','确认TMP停止 → 关闭FV → 打开LV'))
+    statusLine(tr('空気が入り、大気圧に戻るよ。','Air enters and pressure rises.','空气进入，压力回升。'))
+    say(tr('LVを開くと外から空気が入り、炉内と外の圧力差が小さくなるケロ','Air enters through LV and the pressure difference falls, kero!','空气从LV进入，内外压差逐渐减小呱！'))
+    vacTimer=setTimeout(()=>{if(t===owner)pass()},3400)
+   },3300)
+  }
+ }
+ return {model,change,stopStep}
+}
+// END MODEL
 function vacuum(){
  const owner=t,stage=tasks.filter(task=>task.n===2).indexOf(t)
+ const lab=pumpLab(stage)
  const steps=[
  [['check','确认所有阀门均已关闭'],['RP','点击RP电源启动'],['FV','点击FV并缓慢转动',0,'TG 排气中 → 约5 Pa']],
  [['TMP','TG约5 Pa。点击TMP启动。',0,'TMP 启动中 → NORMAL'],['check','确认NORMAL及TG约3 Pa']],
- [['FV','TG约3 Pa。关闭FV。'],['RV','点击RV，逐渐打开。',0]],
+ [['FV','TG约3 Pa。关闭FV。'],['RV','点击RV，逐渐打开。',0,'RV → RP']],
  [['PKR','长按PKR的▲开始测量。',850,'PKR 测量中 → 48 Pa']],
  [['RV','确认PKR不超过50 Pa。关闭RV。'],['FV','打开FV'],['MV','点击MV，缓慢打开。',0,'高真空排气 → 5×10⁻⁴ Pa']],
 
@@ -1458,13 +1964,14 @@ function vacuum(){
  const states={RP:stage?'运行中':'停止',TMP:stage>=2?'NORMAL':'停止',PKR:stage>=4?'开机':'关机',FV:stage===1||stage===2?'开':'关',RV:stage===3||stage===4?'开':'关',MV:'关',LV:'关',gas:'关',check:'全部关闭',input:'ON・辐射温度',output:'OFF・反馈控制'}
  const ids=['RP','TMP','PKR','FV','RV','MV','LV','gas','check']
  const names={gas:'供气',check:'确认',input:'输入切换',output:'输出切换'}
- let lcd=state.meter+'　'+state.pressure
+ let lcd=stage===0?'TG  —':state.meter+'　'+state.pressure
  if(stage===0)statusLine('已装回底座、石英管、白环和圆盘，对角均匀拧紧螺丝并放回灯罩。')
 
  if(stage===1)states.check='确认运行';else if(stage>1)states.check='已确认'
  $('hint').onclick=()=>msg(t.h,true)
  function display(){
  const [key,guide,hold,wait]=steps[at]
+ lab.model.focus=key
  box.innerHTML='';box.className='vac'
  title('抽真空 ｜ '+(stage+1)+' / 5',guide)
  const screen=document.createElement('div');screen.className='lcd';screen.textContent=lcd;box.append(screen)
@@ -1498,7 +2005,13 @@ function vacuum(){
  if(stage===1){state.pressure='约3 Pa';hud();lcd='NORMAL ｜ TG约3 Pa'}
  display()
  }
- if(wait){screen.textContent=wait;b.innerHTML='进行中';vacTimer=setTimeout(next,1200)}else next()
+ const ms=key==='MV'?5300:key==='RV'?3300:key==='PKR'?850:2000
+ lab.change(key,ms)
+ if(wait){
+  screen.textContent=wait;b.innerHTML='进行中'
+  if(key==='MV'||key==='RV'){title('抽真空',key==='MV'?'MV → TMP → FV → RP':'RV → RP');statusLine('');msg('')}
+  vacTimer=setTimeout(()=>{if(owner!==t)return;next()},ms+120)
+ }else next()
  }
  let timer=null,begin
  function stop(){clearInterval(timer);timer=null;b.style.setProperty('--fill','0%')}
@@ -1595,27 +2108,35 @@ function lampCheck(){
  msg('绿灯是游戏模拟显示。',true)
 }
 function finalPump(){
- const owner=t
+ const owner=t,lab=pumpLab(6)
+ function control(label,fn){
+  box.innerHTML='';box.className=''
+  btn(label,()=>{if(owner!==t)return;tone([590,760]);fn()},'gold')
+ }
  function rv(open){
- title('排气操作',open?'点击照片中的RV打开阀门。':'已过5分钟，点击照片中的RV关闭阀门。')
+ lab.model.focus='RV';title('结束排气',open?'打开RV':'关闭RV')
  statusLine(open?(g?'已恢复大气压、取回样品并装回样品台。':'已压缩约25分钟的等待时间。确认TMP停止后，已关闭FV、恢复大气压并取回样品。'):'排气完成。先关闭RV再停止RP。')
  msg(open?'样品台已装回，MV、FV、LV和供气阀均已关闭。打开RV排气5分钟。':'游戏已缩短等待时间。',true)
- photoButton(24,'粗抽阀',open?'打开RV':'关闭RV',()=>{
+ control(open?'打开RV':'关闭RV',()=>{
  wheel(false,false,{name:'RV',open,finish:()=>{
  $('hint').onclick=()=>msg(owner.h,true)
- if(!open)return rp()
+ lab.change('RV',open?5200:0);if(!open)return rp()
  $('hint').hidden=true
- title('粗抽中','RV已开 ｜ 快进5分钟排气')
+ title('粗抽中','RV已开 ｜ 快进5分钟排气');statusLine('RV → RP');msg('游戏已缩短等待时间。',true)
  box.innerHTML='<div class="pumpTime"><span></span></div>';box.className=''
  state.pressure='排气中';hud()
- vacTimer=setTimeout(()=>{if(t!==owner)return;$('hint').hidden=false;state.pressure='排气完成';hud();rv(false)},2000)
+ vacTimer=setTimeout(()=>{if(t!==owner)return;$('hint').hidden=false;state.pressure='排气完成';hud();rv(false)},5350)
  }})
  })
  }
  function rp(){
- title('排气操作','RV已关闭。请停止RP。')
+ lab.model.focus='RP';statusLine('');title('结束排气','RV已关闭。请停止RP。')
  msg('RV 关 ｜ RP运行中',true)
- photoButton(61,'真空泵面板','停止RP',pass)
+ control('停止RP',()=>{
+ lab.model.rp=false;lab.model.focus='';box.innerHTML='';msg('');title('结束排气','RP OFF')
+ if($('overlay').getBoundingClientRect().top<0)$('overlay').scrollIntoView({block:'start'})
+ vacTimer=setTimeout(()=>{if(owner===t)pass()},1100)
+ })
  }
  rv(true)
 }
