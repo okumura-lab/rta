@@ -100,6 +100,16 @@ html:lang(en) .vac b{font-size:13px}
 #overlay.pumpMap canvas{display:block;width:100%;height:auto}
 .mapKey{padding:0 3%;color:#cfe6f7;font-size:clamp(10px,2.75cqw,16px);line-height:1.25;text-align:center}
 .scene:has(.pumpMap.gasMap){aspect-ratio:600/625}
+#curveButton{display:block;margin:0 auto 12px;padding:5px 17px;background:#dff8f1;font-size:13px}
+dialog:has(.review){width:min(650px,96vw);padding:16px}
+.review h2{margin:0 0 7px}.review canvas{width:100%;display:block}
+.review #curveNote,.review .importBox{padding:10px;border-radius:12px;background:#e9f8f4;font-size:14px}
+.review label{display:block;margin:8px 0}
+.review input{max-width:100%;font-size:16px;padding:6px}
+.review input[type=number]{width:100px}
+.review #rates{font-size:13px}
+.review summary{cursor:pointer;padding:12px 0}
+.review #fitMsg{color:#992d23}
 </style>
 <style id="menuStyle">
 body{min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:24px 16px}
@@ -465,6 +475,29 @@ function wheel(water,lv=false,valve=null){
  update(0)
 }
 // PUMP MODEL
+// V dP/dt = Q - S_eff P. Inputs normalized by V: k=S_eff/V, q=Q/V.
+function pressureAt(p0,dt,k,q){
+ if(!k)return p0+q*dt
+ const floor=q/k
+ return p0>=floor?floor+(p0-floor)*Math.exp(-k*dt):p0+(floor-p0)*(-Math.expm1(-k*dt))
+}
+function routes(v){
+ return {high:!!(v.rp&&v.fv&&v.tmp&&v.mv),rough:!!(v.rp&&v.rv),back:!!(v.fv&&v.rp)}
+}
+function segment(p0,target,floor,seconds){
+ const k=Math.log((p0-floor)/(target-floor))/seconds
+ return {p0,k,q:k*floor,seconds}
+}
+function pumpValue(v,path,curve,time){
+ if(!routes(v)[path])return curve.p0
+ return pressureAt(curve.p0,time,curve.k,curve.q)
+}
+const roughCurve=segment(101325,48,2,90),highCurve=segment(48,5e-4,4.9e-4,180)
+const tgDisplay=(p,fmt)=>p>200?'>200 Pa':p<.5?'<0.5 Pa':fmt(p)
+function gasPressure(p,dt,v){
+ const speed=routes(v).rough?2.6:0
+ return pressureAt(p,dt,speed,260)
+}
 function pumpLab(stage){
  const overlay=$('overlay'),lang=document.documentElement.lang
  const tr=(ja,en,zh)=>lang==='ja'?ja:lang==='en'?en:zh
@@ -478,7 +511,7 @@ function pumpLab(stage){
  const owner=t,ending=stage===6
  if(stage===5)Object.assign(model,{rv:false,mv:true,fv:true,pkr:true,p:.0005})
  if(ending)Object.assign(model,{rv:false,tmp:false,p:101325})
- let coast=0
+ let coast=0,gasStart=0,gasInitial=0
  if(stage===1)say(tr('TMPを起動しても、MVが閉じている間は炉内の気体は出ていかないケロ。羽根と圧力を見比べるケロ','With MV closed, starting TMP cannot evacuate the chamber. Watch the rotor and pressure, kero!','MV关闭时，启动TMP也抽不到炉内的气体。观察叶片和压力呱！'))
  if(stage===0){state.meter='TG';state.pressure='—';hud()}
  let tween,prev=0,phase=0,rot=0,gas=0
@@ -511,7 +544,7 @@ function pumpLab(stage){
     supply=5
     step(tr('装置側の供給弁を閉止','Chamber inlet closed','设备侧供气阀已关闭'))
     say(tr('窒素の流入が止まったケロ。RVは開いているから、残った気体はRPに向かうケロ','Nitrogen inflow has stopped. With RV open, the remaining gas flows to RP, kero!','氮气已停止流入。RV仍开着，剩余气体流向RP呱！'))
-    tween={k:'p',from:model.p,to:24,start:performance.now(),ms:2950}
+    tween={k:'p',curve:segment(model.p,24,2,30),path:'rough',start:performance.now(),ms:2950}
     const labels=['To chamber · OFF',tr('流量調整を終了','Flow control off','停止流量调节'),tr('供給ラインを閉止','Closing supply line','关闭供气管路'),'OPEN/SHUT · SHUT',tr('N₂元栓を閉止','N₂ main valve closed','氮气总阀已关闭')]
     function closeNext(){
      supply--;step(labels[4-supply])
@@ -590,6 +623,7 @@ function pumpLab(stage){
    if(end)statusLine(tr('N₂を選択。装置側はまだ閉じています。','N₂ selected. The chamber inlet is still shut.','已选N₂，设备侧阀门仍关闭。'))
   }else{
    supply=3+step
+   gasStart=performance.now();gasInitial=model.p
    if(step===3){
     say(tr('窒素が入ってきたケロ。RVが閉じている間は、炉内の分子が増えて圧力が上がるケロ','Nitrogen is entering. With RV closed, molecules accumulate and pressure rises, kero!','氮气进入了。RV关闭时，炉内分子增多，压力上升呱！'))
    }
@@ -598,10 +632,12 @@ function pumpLab(stage){
     statusLine('N₂ → '+tank+' → RV → RP')
    }
   }
-  if(end)vacTimer=setTimeout(()=>{
+  if(end)vacTimer=setTimeout(function finishGas(){
    if(owner!==t)return
    if(stage===9){
-    model.p=100;state.pressure='≈ 100 Pa';hud()
+    model.p=gasPressure(gasInitial,(performance.now()-gasStart)/1000,model)
+    if(Math.abs(model.p-100)>.05){vacTimer=setTimeout(finishGas,150);return}
+    state.pressure='≈ 100 Pa';hud()
     statusLine(tr('流入量と排気量がつり合い、約100 Paで安定。','Inflow and pumping balance at about 100 Pa.','进气量与排气量达到平衡，压力稳定在约100 Pa。'))
     box.innerHTML='';box.className=''
     btn(tr('昇温へ進む','Continue to heating','进入升温'),pass,'primary')
@@ -650,19 +686,20 @@ function pumpLab(stage){
   if(now-prev<31){requestAnimationFrame(draw);return}
   const dt=Math.min(.06,(now-prev)/1000);prev=now
   if(tween){
-   const f=Math.min(1,(now-tween.start)/tween.ms)
-   model[tween.k]=f===1?tween.to:Math.exp(Math.log(tween.from)*(1-f)+Math.log(tween.to)*f)
+   const f=Math.max(0,Math.min(1,(now-tween.start)/tween.ms))
+   if(tween.curve){
+    if(routes(model)[tween.path])model[tween.k]=pumpValue(model,tween.path,tween.curve,f*tween.curve.seconds)
+   }else model[tween.k]=f===1?tween.to:Math.exp(Math.log(tween.from)*(1-f)+Math.log(tween.to)*f)
    if(f===1)tween=null
   }
   const feeding=nitrogen&&supply>=6
   if(feeding){
-   if(model.rv)model.p+= (100-model.p)*(1-Math.exp(-dt*2.35))
-   else model.p+=dt*35
+   if(stage===9)model.p=gasPressure(gasInitial,Math.max(0,(now-gasStart)/1000),model)
   }
   const {p,tg,rv,mv,fv,rp,tmp,pkr,lv}=model
-  if(!pkr&&fv&&rp&&stage<2&&state.pressure!==fmt(tg)){state.meter='TG';state.pressure=fmt(tg);hud()}
+  if(!pkr&&fv&&rp&&stage<2&&state.pressure!==tgDisplay(tg,fmt)){state.meter='TG';state.pressure=tgDisplay(tg,fmt);hud()}
   if(pkr&&(mv||nitrogen)&&state.pressure!==fmt(p)){state.meter='PKR';state.pressure=fmt(p);hud()}
-  const fast=mv&&tmp&&fv&&rp,slow=rv&&rp,back=fv&&rp
+  const {high:fast,rough:slow,back}=routes(model)
   phase+=dt*78;gas+=dt;if(tmp)rot+=dt*4*(coast?Math.max(0,(coast-now)/(nitrogen?2450:3300)):1)
   const log=Math.log10(p),density=Math.min(1,Math.max(0,(log+3.301)/8.307))
   const tint=log>1.68?Math.min(1,(log-1.68)/3.325):0
@@ -672,9 +709,9 @@ function pumpLab(stage){
   c.save();c.fillStyle=ink;c.fillRect(0,0,600,nitrogen?560:420)
   for(let y=12;y<390;y+=24)for(let x=12;x<600;x+=24)dot(x,y,1.1,'#213550')
   rect(14,12,572,46,14,'#233852')
-  text(stage===5&&!pkr?tr('模式圧力','Model','模拟压力'):tank,95,36,21,white,148)
+  text(!pkr&&!ending&&!shutdownGas?tr('模式圧力','Model','模拟压力'):tank,95,36,21,white,148)
   text(shutdownGas&&!pkr?(lv?(tween?tr('上昇中 ↑','Rising ↑','升压 ↑'):tr('大気圧','Ambient','大气压')):rv&&tween?tr('低下中 ↓','Falling ↓','降压 ↓'):tr('減圧','Low pressure','低压')):ending?(p>=101325?tr('大気圧','Atmosphere','大气压'):rv&&tween?tr('圧力低下 ↓','Falling ↓','压力下降 ↓'):tr('減圧','Low pressure','低压')):fmt(p),242,36,24,mint,145)
-  text(shutdownGas&&!pkr?'PKR  ·  OFF':nitrogen?'PKR  ·  '+(feeding?(rv?(p>99.5&&p<100.5?tr('安定','Stable','稳定'):tr('調整中','Balancing','调节中')):tr('上昇中','Rising','上升中')):tr('測定中','Active','测量中')):ending?'RP  '+(rp?'ON':'OFF'):pkr?'PKR  '+fmt(p):'TG  '+(rp&&fv?fmt(tg):'—'),451,36,21,white,238)
+  text(shutdownGas&&!pkr?'PKR  ·  OFF':nitrogen?'PKR  ·  '+(feeding?(rv?(p>99.5&&p<100.5?tr('減圧 N₂','N₂ flow','低压 N₂'):tr('調整中','Balancing','调节中')):tr('上昇中','Rising','上升中')):tr('測定中','Active','测量中')):ending?'RP  '+(rp?'ON':'OFF'):pkr?'PKR  '+fmt(p):'TG  '+(rp&&fv?tgDisplay(tg,fmt):'—'),451,36,21,white,238)
   if(nitrogen){manifold();c.translate(0,140)}
   pipe([[110,222],[110,332],[342,332]],slow)
   pipe([[322,151],[483,151]],fast)
@@ -736,7 +773,11 @@ function pumpLab(stage){
   const k=id.toLowerCase()
   if(k==='check')return
   model[k]=!model[k];model.focus=''
-  function ramp(k,to){tween={k,from:model[k],to,start:performance.now(),ms}}
+  function ramp(k,to){
+   const path=k==='tg'?'back':model.mv?'high':'rough'
+   const curve=k==='tg'?segment(model.tg,to,to*.8,120):model.mv?highCurve:ending?segment(model.p,to,2,300):roughCurve
+   tween={k,curve,path,start:performance.now(),ms}
+  }
   if(k==='fv'&&model.fv&&stage===0)ramp('tg',5)
   if(k==='tmp'){ramp('tg',3);say(tr('羽根が分子を出口へ送るケロ。MVはまだ閉じているから、炉内の圧力は変わらないケロ','The blades drive molecules out. MV is shut, so chamber pressure stays the same, kero!','叶片把分子推向出口。MV还没开，炉内压力不变呱！'))}
   if(k==='rv'&&model.rv){ramp('p',48);if(ending)return;say(tr('RVからRPへ気体が流れるケロ。ここではTMPを通らずに粗引きするケロ','Gas flows through RV to RP, bypassing the TMP during roughing, kero!','气体经过RV进入RP，粗抽时绕过TMP呱！'))}
@@ -769,6 +810,114 @@ function pumpLab(stage){
  }
  return {model,change,stopStep,gasStep,animateReturn}
 }
+function pressureReview(){
+ const lang=document.documentElement.lang,tr=(a,b,c)=>lang==='ja'?a:lang==='en'?b:c
+ const R=tr('粗引き','Roughing','粗抽'),H=tr('高真空排気','High vacuum','高真空抽气')
+ const label=tr('排気曲線','Pump-down','抽气曲线')
+ const button=document.createElement('button')
+ button.id='curveButton';button.textContent='↘ '+label
+ document.querySelector('.meters').after(button)
+ let points=[],mv=90
+ button.onclick=()=>{
+  show('<div class="review"><h2>'+label+' · Pa</h2><div id="curveNote"></div><canvas width="1080" height="600" id="comparison" role="img" aria-label="'+label+'"></canvas><div id="rates"></div><p>'+tr('横軸は粗引き開始からの秒数、縦軸は炉内圧力の対数目盛。線は計算、橙の丸は読込値。','Seconds since roughing started. Pressure uses a log scale. Lines show calculations, orange dots show imported readings.','横轴为粗抽开始后的秒数，纵轴为对数压力。线为计算值，橙色圆点为导入值。')+'</p><div class="importBox"><b>'+tr('空炉の記録と比較','Compare empty-chamber data','对比空炉记录')+'</b><label>'+tr('MVを開いた時刻','MV opening time','MV开启时刻')+' (s) <input id="switchTime" type="number" min="0" step="any" value="'+mv+'"></label><label>CSV · time_s,pressure_Pa<input id="loadCurve" type="file" accept=".csv,.txt,text/csv"></label><small>'+tr('炉内圧力のみ。各区間4点以上、時間は昇順、圧力は正。TGは混ぜないでください。データは端末内で処理します。','Chamber only. Use at least 4 points per interval, increasing times and positive pressures. Exclude TG. Local processing only.','仅用炉内压力，每段至少4点，时间递增，压力为正。不要混入TG。数据仅在本地处理。')+'</small><div id="fitMsg" role="status"></div><button id="resetCurve">'+tr('例に戻す','Reset example','恢复示例')+'</button></div><details><summary>'+tr('モデルと計器の読み方','Model and gauges','模型与仪表')+'</summary><p>P(t) = Q/S + (P₀ − Q/S) exp(−t/τ)　τ = V/S</p><p>'+tr('各区間でガス負荷Q、容積V、有効排気速度Sを一定とした近似。読込後は各区間の最初の圧力を起点に、対数圧力の残差からτと漸近圧力を別々に推定します。平坦部がない場合、漸近圧力の推定は不確かです。ゲーム設定は変更しません。','Constant gas load Q, volume V and effective speed S per interval. Each fit starts at its first sample and estimates τ and the pressure floor from log residuals. Without a plateau the floor is uncertain. Game settings stay unchanged.','每段假设气载Q、容积V和有效抽速S恒定。以各段首点为起点，用对数压力残差分别拟合τ和渐近压力。没有平台时渐近压力不确定。不会改变游戏设置。')+'</p><p>'+tr('TGはTMP側。写真のM-012DMは0.5〜200 Pa。PKRは炉内用で、測定子の型番と範囲は未確認。窒素流通時の約100 Paは減圧状態です。','TG is on the TMP side. M-012DM range 0.5–200 Pa. PKR monitors the chamber. Its sensor model and limits remain unverified. Nitrogen flow at ~100 Pa is reduced pressure.','TG测TMP侧，M-012DM量程0.5–200 Pa。PKR测炉内，传感器型号和量程尚未核实。约100 Pa为减压氮气状态。')+'</p></details></div>')
+  const cv=$('comparison'),ctx=cv.getContext('2d'),note=$('curveNote'),result=$('rates'),message=$('fitMsg'),input=$('switchTime')
+  function fit(rows){
+   const [t0,p0]=rows[0],span=rows.at(-1)[0]-t0,min=Math.min(...rows.map(x=>x[1]))
+   if(min>=p0)throw Error()
+   const sample=rows.filter((_,i)=>i%Math.ceil(rows.length/500)===0||i===rows.length-1)
+   if(sample.at(-1)!==rows.at(-1))sample.push(rows.at(-1))
+   const values=sample.map(([t,p])=>[(t-t0)/span,Math.log10(p)])
+   function minimize(loss,lo,hi){
+    for(let i=0;i<38;i++){
+     const l=lo+(hi-lo)/3,r=hi-(hi-lo)/3
+     if(loss(l)<loss(r))hi=r;else lo=l
+    }
+    return (lo+hi)/2
+   }
+   function atFloor(b){
+    const f=min*10**b
+    const loss=a=>{
+     let err=0
+     const rate=10**a
+     for(const [t,y] of values)err+=(Math.log10(f+(p0-f)*Math.exp(-rate*t))-y)**2
+     return err
+    }
+    const a=minimize(loss,-5,5)
+    return {k:10**a/span,f,err:loss(a)}
+   }
+   const best=minimize(b=>atFloor(b).err,-9,0)
+   const {k,f,err}=atFloor(best)
+   if(!isFinite(err))throw Error()
+   return {p0,k,q:f*k,seconds:span,t0}
+  }
+  function plot(){
+   const cut=+input.value
+   const measured=points.length>0
+   let curves=[{...roughCurve,t0:0},{...highCurve,t0:90}]
+   if(measured){
+    const split=[points.filter(r=>r[0]<=cut),points.filter(r=>r[0]>=cut)]
+    if(split.some(r=>r.length<4))throw Error()
+    curves=split.map(fit)
+   }
+   if(measured)mv=cut
+   const colors=['#007361','#5647b0']
+   note.textContent=measured?tr('空炉データとの比較','Imported data comparison','空炉数据对比'):tr('模擬例 ｜ 粗引き90秒・高真空排気180秒は仮定値','Illustration · assumed 90 s + 180 s','模拟示例 ｜ 假设90秒＋180秒')
+   const ymax=measured?Math.ceil(Math.log10(Math.max(...points.map(x=>x[1])))):6
+   const ymin=measured?Math.min(ymax-1,Math.floor(Math.log10(Math.min(...points.map(x=>x[1]))))):-4
+   const end=measured?points.at(-1)[0]:270
+   const X=t=>78+430*t/end,Y=p=>252-210*(Math.log10(p)-ymin)/(ymax-ymin)
+   ctx.setTransform(2,0,0,2,0,0);ctx.fillStyle='#fff';ctx.fillRect(0,0,540,300)
+   function line(x,y,u,v,color){ctx.strokeStyle=color;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.stroke()}
+   ctx.font='bold 19px system-ui';ctx.fillStyle='#27354b';ctx.textAlign='right'
+   for(let j=ymin;j<=ymax;j+=Math.ceil((ymax-ymin)/6)){
+    let y=Y(10**j);line(78,y,508,y,'#d3e1ea');ctx.fillText('1e'+j,70,y+5)
+   }
+   ctx.textAlign='center'
+   for(let i=0;i<=4;i++)ctx.fillText(Number((end*i/4).toPrecision(4))+'',X(end*i/4),278,85)
+   ctx.fillText('s',529,278);ctx.fillText('Pa',47,23)
+   const xc=X(measured?cut:90)
+   ctx.setLineDash([4,4]);line(xc,34,xc,252,'#706784');ctx.setLineDash([]);ctx.fillText('MV',xc,23)
+   result.innerHTML=''
+   curves.forEach(({p0,k,q,t0,seconds},j)=>{
+    ctx.beginPath();ctx.strokeStyle=colors[j];ctx.lineWidth=3.6
+    for(let i=0;i<=400;i++){
+     const t=seconds*i/400;ctx.lineTo(X(t0+t),Y(pressureAt(p0,t,k,q)))
+    }
+    ctx.stroke()
+    let row=document.createElement('div');row.style.color=colors[j];row.textContent=[R,H][j]+'　τ ≈ '+Number((1/k).toPrecision(3))+' s　 Q/S ≈ '+Number((q/k).toPrecision(3))+' Pa';result.append(row)
+   })
+   ctx.strokeStyle='#d5671b';ctx.lineWidth=1.7
+   for(const [t,p] of points){ctx.beginPath();ctx.arc(X(t),Y(p),3.8,0,2*Math.PI);ctx.stroke()}
+   message.textContent=''
+  }
+  function update(){
+   try{plot()}catch{message.textContent=tr('MV時刻と各区間の点数・圧力低下を確認してください。前のグラフを表示中です。','Check MV time and both decreasing series. Previous plot retained.','请检查MV时刻、点数及压力下降。仍显示上次曲线。');return false}
+   return true
+  }
+  input.onchange=()=>{if(points.length)update()}
+  $('loadCurve').onchange=async e=>{
+   const file=e.target.files[0];if(!file)return
+   try{
+    if(file.size>3000000)throw Error()
+    const lines=(await file.text()).trim().split(/\r?\n/).filter(x=>x.trim())
+    if(/^time_s\s*[,\t]\s*pressure_pa$/i.test(lines[0]))lines.shift()
+    let last=-1
+    const data=lines.map(line=>{
+     const a=line.trim().split(/[,\t]/)
+     if(a.length!==2||a.some(x=>!x.trim()||!Number.isFinite(+x))||+a[0]<=last||+a[0]<0||+a[1]<=0)throw Error()
+     last=+a[0];return a.map(Number)
+    })
+    if(data.length<8||data.length>50000)throw Error()
+    if(!cv.isConnected)return
+    points=data;update()
+   }catch{message.textContent=tr('CSVの形式を確認してください。8〜50000行に対応します。','Check CSV format. Use 8–50000 rows.','请检查CSV格式，支持8至50000行。')}
+   e.target.value=''
+  }
+  $('resetCurve').onclick=()=>{points=[];input.value=90;plot()}
+  if(!update()){points=[];mv=90;input.value=90;plot()}
+ }
+}
+pressureReview()
 // END MODEL
 function vacuum(){
  const owner=t,stage=tasks.filter(task=>task.n===2).indexOf(t)
@@ -828,6 +977,7 @@ function vacuum(){
  }
  const ms=key==='MV'?5300:key==='RV'?3300:key==='PKR'?850:2000
  lab.change(key,ms)
+ if(stage===2&&key==='FV'){state.meter='TG';state.pressure='—';lcd='TG —';hud()}
  if(wait){
   screen.textContent=wait;b.innerHTML='動作中'
   if(key==='MV'||key==='RV'){title('真空引き',key==='MV'?'MV → TMP → FV → RP':'RV → RP');statusLine('');msg('')}
@@ -1283,6 +1433,29 @@ function wheel(water,lv=false,valve=null){
  update(0)
 }
 // PUMP MODEL
+// V dP/dt = Q - S_eff P. Inputs normalized by V: k=S_eff/V, q=Q/V.
+function pressureAt(p0,dt,k,q){
+ if(!k)return p0+q*dt
+ const floor=q/k
+ return p0>=floor?floor+(p0-floor)*Math.exp(-k*dt):p0+(floor-p0)*(-Math.expm1(-k*dt))
+}
+function routes(v){
+ return {high:!!(v.rp&&v.fv&&v.tmp&&v.mv),rough:!!(v.rp&&v.rv),back:!!(v.fv&&v.rp)}
+}
+function segment(p0,target,floor,seconds){
+ const k=Math.log((p0-floor)/(target-floor))/seconds
+ return {p0,k,q:k*floor,seconds}
+}
+function pumpValue(v,path,curve,time){
+ if(!routes(v)[path])return curve.p0
+ return pressureAt(curve.p0,time,curve.k,curve.q)
+}
+const roughCurve=segment(101325,48,2,90),highCurve=segment(48,5e-4,4.9e-4,180)
+const tgDisplay=(p,fmt)=>p>200?'>200 Pa':p<.5?'<0.5 Pa':fmt(p)
+function gasPressure(p,dt,v){
+ const speed=routes(v).rough?2.6:0
+ return pressureAt(p,dt,speed,260)
+}
 function pumpLab(stage){
  const overlay=$('overlay'),lang=document.documentElement.lang
  const tr=(ja,en,zh)=>lang==='ja'?ja:lang==='en'?en:zh
@@ -1296,7 +1469,7 @@ function pumpLab(stage){
  const owner=t,ending=stage===6
  if(stage===5)Object.assign(model,{rv:false,mv:true,fv:true,pkr:true,p:.0005})
  if(ending)Object.assign(model,{rv:false,tmp:false,p:101325})
- let coast=0
+ let coast=0,gasStart=0,gasInitial=0
  if(stage===1)say(tr('TMPを起動しても、MVが閉じている間は炉内の気体は出ていかないケロ。羽根と圧力を見比べるケロ','With MV closed, starting TMP cannot evacuate the chamber. Watch the rotor and pressure, kero!','MV关闭时，启动TMP也抽不到炉内的气体。观察叶片和压力呱！'))
  if(stage===0){state.meter='TG';state.pressure='—';hud()}
  let tween,prev=0,phase=0,rot=0,gas=0
@@ -1329,7 +1502,7 @@ function pumpLab(stage){
     supply=5
     step(tr('装置側の供給弁を閉止','Chamber inlet closed','设备侧供气阀已关闭'))
     say(tr('窒素の流入が止まったケロ。RVは開いているから、残った気体はRPに向かうケロ','Nitrogen inflow has stopped. With RV open, the remaining gas flows to RP, kero!','氮气已停止流入。RV仍开着，剩余气体流向RP呱！'))
-    tween={k:'p',from:model.p,to:24,start:performance.now(),ms:2950}
+    tween={k:'p',curve:segment(model.p,24,2,30),path:'rough',start:performance.now(),ms:2950}
     const labels=['To chamber · OFF',tr('流量調整を終了','Flow control off','停止流量调节'),tr('供給ラインを閉止','Closing supply line','关闭供气管路'),'OPEN/SHUT · SHUT',tr('N₂元栓を閉止','N₂ main valve closed','氮气总阀已关闭')]
     function closeNext(){
      supply--;step(labels[4-supply])
@@ -1408,6 +1581,7 @@ function pumpLab(stage){
    if(end)statusLine(tr('N₂を選択。装置側はまだ閉じています。','N₂ selected. The chamber inlet is still shut.','已选N₂，设备侧阀门仍关闭。'))
   }else{
    supply=3+step
+   gasStart=performance.now();gasInitial=model.p
    if(step===3){
     say(tr('窒素が入ってきたケロ。RVが閉じている間は、炉内の分子が増えて圧力が上がるケロ','Nitrogen is entering. With RV closed, molecules accumulate and pressure rises, kero!','氮气进入了。RV关闭时，炉内分子增多，压力上升呱！'))
    }
@@ -1416,10 +1590,12 @@ function pumpLab(stage){
     statusLine('N₂ → '+tank+' → RV → RP')
    }
   }
-  if(end)vacTimer=setTimeout(()=>{
+  if(end)vacTimer=setTimeout(function finishGas(){
    if(owner!==t)return
    if(stage===9){
-    model.p=100;state.pressure='≈ 100 Pa';hud()
+    model.p=gasPressure(gasInitial,(performance.now()-gasStart)/1000,model)
+    if(Math.abs(model.p-100)>.05){vacTimer=setTimeout(finishGas,150);return}
+    state.pressure='≈ 100 Pa';hud()
     statusLine(tr('流入量と排気量がつり合い、約100 Paで安定。','Inflow and pumping balance at about 100 Pa.','进气量与排气量达到平衡，压力稳定在约100 Pa。'))
     box.innerHTML='';box.className=''
     btn(tr('昇温へ進む','Continue to heating','进入升温'),pass,'primary')
@@ -1468,19 +1644,20 @@ function pumpLab(stage){
   if(now-prev<31){requestAnimationFrame(draw);return}
   const dt=Math.min(.06,(now-prev)/1000);prev=now
   if(tween){
-   const f=Math.min(1,(now-tween.start)/tween.ms)
-   model[tween.k]=f===1?tween.to:Math.exp(Math.log(tween.from)*(1-f)+Math.log(tween.to)*f)
+   const f=Math.max(0,Math.min(1,(now-tween.start)/tween.ms))
+   if(tween.curve){
+    if(routes(model)[tween.path])model[tween.k]=pumpValue(model,tween.path,tween.curve,f*tween.curve.seconds)
+   }else model[tween.k]=f===1?tween.to:Math.exp(Math.log(tween.from)*(1-f)+Math.log(tween.to)*f)
    if(f===1)tween=null
   }
   const feeding=nitrogen&&supply>=6
   if(feeding){
-   if(model.rv)model.p+= (100-model.p)*(1-Math.exp(-dt*2.35))
-   else model.p+=dt*35
+   if(stage===9)model.p=gasPressure(gasInitial,Math.max(0,(now-gasStart)/1000),model)
   }
   const {p,tg,rv,mv,fv,rp,tmp,pkr,lv}=model
-  if(!pkr&&fv&&rp&&stage<2&&state.pressure!==fmt(tg)){state.meter='TG';state.pressure=fmt(tg);hud()}
+  if(!pkr&&fv&&rp&&stage<2&&state.pressure!==tgDisplay(tg,fmt)){state.meter='TG';state.pressure=tgDisplay(tg,fmt);hud()}
   if(pkr&&(mv||nitrogen)&&state.pressure!==fmt(p)){state.meter='PKR';state.pressure=fmt(p);hud()}
-  const fast=mv&&tmp&&fv&&rp,slow=rv&&rp,back=fv&&rp
+  const {high:fast,rough:slow,back}=routes(model)
   phase+=dt*78;gas+=dt;if(tmp)rot+=dt*4*(coast?Math.max(0,(coast-now)/(nitrogen?2450:3300)):1)
   const log=Math.log10(p),density=Math.min(1,Math.max(0,(log+3.301)/8.307))
   const tint=log>1.68?Math.min(1,(log-1.68)/3.325):0
@@ -1490,9 +1667,9 @@ function pumpLab(stage){
   c.save();c.fillStyle=ink;c.fillRect(0,0,600,nitrogen?560:420)
   for(let y=12;y<390;y+=24)for(let x=12;x<600;x+=24)dot(x,y,1.1,'#213550')
   rect(14,12,572,46,14,'#233852')
-  text(stage===5&&!pkr?tr('模式圧力','Model','模拟压力'):tank,95,36,21,white,148)
+  text(!pkr&&!ending&&!shutdownGas?tr('模式圧力','Model','模拟压力'):tank,95,36,21,white,148)
   text(shutdownGas&&!pkr?(lv?(tween?tr('上昇中 ↑','Rising ↑','升压 ↑'):tr('大気圧','Ambient','大气压')):rv&&tween?tr('低下中 ↓','Falling ↓','降压 ↓'):tr('減圧','Low pressure','低压')):ending?(p>=101325?tr('大気圧','Atmosphere','大气压'):rv&&tween?tr('圧力低下 ↓','Falling ↓','压力下降 ↓'):tr('減圧','Low pressure','低压')):fmt(p),242,36,24,mint,145)
-  text(shutdownGas&&!pkr?'PKR  ·  OFF':nitrogen?'PKR  ·  '+(feeding?(rv?(p>99.5&&p<100.5?tr('安定','Stable','稳定'):tr('調整中','Balancing','调节中')):tr('上昇中','Rising','上升中')):tr('測定中','Active','测量中')):ending?'RP  '+(rp?'ON':'OFF'):pkr?'PKR  '+fmt(p):'TG  '+(rp&&fv?fmt(tg):'—'),451,36,21,white,238)
+  text(shutdownGas&&!pkr?'PKR  ·  OFF':nitrogen?'PKR  ·  '+(feeding?(rv?(p>99.5&&p<100.5?tr('減圧 N₂','N₂ flow','低压 N₂'):tr('調整中','Balancing','调节中')):tr('上昇中','Rising','上升中')):tr('測定中','Active','测量中')):ending?'RP  '+(rp?'ON':'OFF'):pkr?'PKR  '+fmt(p):'TG  '+(rp&&fv?tgDisplay(tg,fmt):'—'),451,36,21,white,238)
   if(nitrogen){manifold();c.translate(0,140)}
   pipe([[110,222],[110,332],[342,332]],slow)
   pipe([[322,151],[483,151]],fast)
@@ -1554,7 +1731,11 @@ function pumpLab(stage){
   const k=id.toLowerCase()
   if(k==='check')return
   model[k]=!model[k];model.focus=''
-  function ramp(k,to){tween={k,from:model[k],to,start:performance.now(),ms}}
+  function ramp(k,to){
+   const path=k==='tg'?'back':model.mv?'high':'rough'
+   const curve=k==='tg'?segment(model.tg,to,to*.8,120):model.mv?highCurve:ending?segment(model.p,to,2,300):roughCurve
+   tween={k,curve,path,start:performance.now(),ms}
+  }
   if(k==='fv'&&model.fv&&stage===0)ramp('tg',5)
   if(k==='tmp'){ramp('tg',3);say(tr('羽根が分子を出口へ送るケロ。MVはまだ閉じているから、炉内の圧力は変わらないケロ','The blades drive molecules out. MV is shut, so chamber pressure stays the same, kero!','叶片把分子推向出口。MV还没开，炉内压力不变呱！'))}
   if(k==='rv'&&model.rv){ramp('p',48);if(ending)return;say(tr('RVからRPへ気体が流れるケロ。ここではTMPを通らずに粗引きするケロ','Gas flows through RV to RP, bypassing the TMP during roughing, kero!','气体经过RV进入RP，粗抽时绕过TMP呱！'))}
@@ -1587,6 +1768,114 @@ function pumpLab(stage){
  }
  return {model,change,stopStep,gasStep,animateReturn}
 }
+function pressureReview(){
+ const lang=document.documentElement.lang,tr=(a,b,c)=>lang==='ja'?a:lang==='en'?b:c
+ const R=tr('粗引き','Roughing','粗抽'),H=tr('高真空排気','High vacuum','高真空抽气')
+ const label=tr('排気曲線','Pump-down','抽气曲线')
+ const button=document.createElement('button')
+ button.id='curveButton';button.textContent='↘ '+label
+ document.querySelector('.meters').after(button)
+ let points=[],mv=90
+ button.onclick=()=>{
+  show('<div class="review"><h2>'+label+' · Pa</h2><div id="curveNote"></div><canvas width="1080" height="600" id="comparison" role="img" aria-label="'+label+'"></canvas><div id="rates"></div><p>'+tr('横軸は粗引き開始からの秒数、縦軸は炉内圧力の対数目盛。線は計算、橙の丸は読込値。','Seconds since roughing started. Pressure uses a log scale. Lines show calculations, orange dots show imported readings.','横轴为粗抽开始后的秒数，纵轴为对数压力。线为计算值，橙色圆点为导入值。')+'</p><div class="importBox"><b>'+tr('空炉の記録と比較','Compare empty-chamber data','对比空炉记录')+'</b><label>'+tr('MVを開いた時刻','MV opening time','MV开启时刻')+' (s) <input id="switchTime" type="number" min="0" step="any" value="'+mv+'"></label><label>CSV · time_s,pressure_Pa<input id="loadCurve" type="file" accept=".csv,.txt,text/csv"></label><small>'+tr('炉内圧力のみ。各区間4点以上、時間は昇順、圧力は正。TGは混ぜないでください。データは端末内で処理します。','Chamber only. Use at least 4 points per interval, increasing times and positive pressures. Exclude TG. Local processing only.','仅用炉内压力，每段至少4点，时间递增，压力为正。不要混入TG。数据仅在本地处理。')+'</small><div id="fitMsg" role="status"></div><button id="resetCurve">'+tr('例に戻す','Reset example','恢复示例')+'</button></div><details><summary>'+tr('モデルと計器の読み方','Model and gauges','模型与仪表')+'</summary><p>P(t) = Q/S + (P₀ − Q/S) exp(−t/τ) τ = V/S</p><p>'+tr('各区間でガス負荷Q、容積V、有効排気速度Sを一定とした近似。読込後は各区間の最初の圧力を起点に、対数圧力の残差からτと漸近圧力を別々に推定します。平坦部がない場合、漸近圧力の推定は不確かです。ゲーム設定は変更しません。','Constant gas load Q, volume V and effective speed S per interval. Each fit starts at its first sample and estimates τ and the pressure floor from log residuals. Without a plateau the floor is uncertain. Game settings stay unchanged.','每段假设气载Q、容积V和有效抽速S恒定。以各段首点为起点，用对数压力残差分别拟合τ和渐近压力。没有平台时渐近压力不确定。不会改变游戏设置。')+'</p><p>'+tr('TGはTMP側。写真のM-012DMは0.5〜200 Pa。PKRは炉内用で、測定子の型番と範囲は未確認。窒素流通時の約100 Paは減圧状態です。','TG is on the TMP side. M-012DM range 0.5–200 Pa. PKR monitors the chamber. Its sensor model and limits remain unverified. Nitrogen flow at ~100 Pa is reduced pressure.','TG测TMP侧，M-012DM量程0.5–200 Pa。PKR测炉内，传感器型号和量程尚未核实。约100 Pa为减压氮气状态。')+'</p></details></div>')
+  const cv=$('comparison'),ctx=cv.getContext('2d'),note=$('curveNote'),result=$('rates'),message=$('fitMsg'),input=$('switchTime')
+  function fit(rows){
+   const [t0,p0]=rows[0],span=rows.at(-1)[0]-t0,min=Math.min(...rows.map(x=>x[1]))
+   if(min>=p0)throw Error()
+   const sample=rows.filter((_,i)=>i%Math.ceil(rows.length/500)===0||i===rows.length-1)
+   if(sample.at(-1)!==rows.at(-1))sample.push(rows.at(-1))
+   const values=sample.map(([t,p])=>[(t-t0)/span,Math.log10(p)])
+   function minimize(loss,lo,hi){
+    for(let i=0;i<38;i++){
+     const l=lo+(hi-lo)/3,r=hi-(hi-lo)/3
+     if(loss(l)<loss(r))hi=r;else lo=l
+    }
+    return (lo+hi)/2
+   }
+   function atFloor(b){
+    const f=min*10**b
+    const loss=a=>{
+     let err=0
+     const rate=10**a
+     for(const [t,y] of values)err+=(Math.log10(f+(p0-f)*Math.exp(-rate*t))-y)**2
+     return err
+    }
+    const a=minimize(loss,-5,5)
+    return {k:10**a/span,f,err:loss(a)}
+   }
+   const best=minimize(b=>atFloor(b).err,-9,0)
+   const {k,f,err}=atFloor(best)
+   if(!isFinite(err))throw Error()
+   return {p0,k,q:f*k,seconds:span,t0}
+  }
+  function plot(){
+   const cut=+input.value
+   const measured=points.length>0
+   let curves=[{...roughCurve,t0:0},{...highCurve,t0:90}]
+   if(measured){
+    const split=[points.filter(r=>r[0]<=cut),points.filter(r=>r[0]>=cut)]
+    if(split.some(r=>r.length<4))throw Error()
+    curves=split.map(fit)
+   }
+   if(measured)mv=cut
+   const colors=['#007361','#5647b0']
+   note.textContent=measured?tr('空炉データとの比較','Imported data comparison','空炉数据对比'):tr('模擬例 · 粗引き90秒・高真空排気180秒は仮定値','Illustration · assumed 90 s + 180 s','模拟示例 · 假设90秒＋180秒')
+   const ymax=measured?Math.ceil(Math.log10(Math.max(...points.map(x=>x[1])))):6
+   const ymin=measured?Math.min(ymax-1,Math.floor(Math.log10(Math.min(...points.map(x=>x[1]))))):-4
+   const end=measured?points.at(-1)[0]:270
+   const X=t=>78+430*t/end,Y=p=>252-210*(Math.log10(p)-ymin)/(ymax-ymin)
+   ctx.setTransform(2,0,0,2,0,0);ctx.fillStyle='#fff';ctx.fillRect(0,0,540,300)
+   function line(x,y,u,v,color){ctx.strokeStyle=color;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.stroke()}
+   ctx.font='bold 19px system-ui';ctx.fillStyle='#27354b';ctx.textAlign='right'
+   for(let j=ymin;j<=ymax;j+=Math.ceil((ymax-ymin)/6)){
+    let y=Y(10**j);line(78,y,508,y,'#d3e1ea');ctx.fillText('1e'+j,70,y+5)
+   }
+   ctx.textAlign='center'
+   for(let i=0;i<=4;i++)ctx.fillText(Number((end*i/4).toPrecision(4))+'',X(end*i/4),278,85)
+   ctx.fillText('s',529,278);ctx.fillText('Pa',47,23)
+   const xc=X(measured?cut:90)
+   ctx.setLineDash([4,4]);line(xc,34,xc,252,'#706784');ctx.setLineDash([]);ctx.fillText('MV',xc,23)
+   result.innerHTML=''
+   curves.forEach(({p0,k,q,t0,seconds},j)=>{
+    ctx.beginPath();ctx.strokeStyle=colors[j];ctx.lineWidth=3.6
+    for(let i=0;i<=400;i++){
+     const t=seconds*i/400;ctx.lineTo(X(t0+t),Y(pressureAt(p0,t,k,q)))
+    }
+    ctx.stroke()
+    let row=document.createElement('div');row.style.color=colors[j];row.textContent=[R,H][j]+' τ ≈ '+Number((1/k).toPrecision(3))+' s  Q/S ≈ '+Number((q/k).toPrecision(3))+' Pa';result.append(row)
+   })
+   ctx.strokeStyle='#d5671b';ctx.lineWidth=1.7
+   for(const [t,p] of points){ctx.beginPath();ctx.arc(X(t),Y(p),3.8,0,2*Math.PI);ctx.stroke()}
+   message.textContent=''
+  }
+  function update(){
+   try{plot()}catch{message.textContent=tr('MV時刻と各区間の点数・圧力低下を確認してください。前のグラフを表示中です。','Check MV time and both decreasing series. Previous plot retained.','请检查MV时刻、点数及压力下降。仍显示上次曲线。');return false}
+   return true
+  }
+  input.onchange=()=>{if(points.length)update()}
+  $('loadCurve').onchange=async e=>{
+   const file=e.target.files[0];if(!file)return
+   try{
+    if(file.size>3000000)throw Error()
+    const lines=(await file.text()).trim().split(/\r?\n/).filter(x=>x.trim())
+    if(/^time_s\s*[,\t]\s*pressure_pa$/i.test(lines[0]))lines.shift()
+    let last=-1
+    const data=lines.map(line=>{
+     const a=line.trim().split(/[,\t]/)
+     if(a.length!==2||a.some(x=>!x.trim()||!Number.isFinite(+x))||+a[0]<=last||+a[0]<0||+a[1]<=0)throw Error()
+     last=+a[0];return a.map(Number)
+    })
+    if(data.length<8||data.length>50000)throw Error()
+    if(!cv.isConnected)return
+    points=data;update()
+   }catch{message.textContent=tr('CSVの形式を確認してください。8〜50000行に対応します。','Check CSV format. Use 8–50000 rows.','请检查CSV格式，支持8至50000行。')}
+   e.target.value=''
+  }
+  $('resetCurve').onclick=()=>{points=[];input.value=90;plot()}
+  if(!update()){points=[];mv=90;input.value=90;plot()}
+ }
+}
+pressureReview()
 // END MODEL
 function vacuum(){
  const owner=t,stage=tasks.filter(task=>task.n===2).indexOf(t)
@@ -1646,6 +1935,7 @@ function vacuum(){
  }
  const ms=key==='MV'?5300:key==='RV'?3300:key==='PKR'?850:2000
  lab.change(key,ms)
+ if(stage===2&&key==='FV'){state.meter='TG';state.pressure='—';lcd='TG —';hud()}
  if(wait){
   screen.textContent=wait;b.innerHTML='Busy'
   if(key==='MV'||key==='RV'){title('Vacuum',key==='MV'?'MV → TMP → FV → RP':'RV → RP');statusLine('');msg('')}
@@ -2101,6 +2391,29 @@ function wheel(water,lv=false,valve=null){
  update(0)
 }
 // PUMP MODEL
+// V dP/dt = Q - S_eff P. Inputs normalized by V: k=S_eff/V, q=Q/V.
+function pressureAt(p0,dt,k,q){
+ if(!k)return p0+q*dt
+ const floor=q/k
+ return p0>=floor?floor+(p0-floor)*Math.exp(-k*dt):p0+(floor-p0)*(-Math.expm1(-k*dt))
+}
+function routes(v){
+ return {high:!!(v.rp&&v.fv&&v.tmp&&v.mv),rough:!!(v.rp&&v.rv),back:!!(v.fv&&v.rp)}
+}
+function segment(p0,target,floor,seconds){
+ const k=Math.log((p0-floor)/(target-floor))/seconds
+ return {p0,k,q:k*floor,seconds}
+}
+function pumpValue(v,path,curve,time){
+ if(!routes(v)[path])return curve.p0
+ return pressureAt(curve.p0,time,curve.k,curve.q)
+}
+const roughCurve=segment(101325,48,2,90),highCurve=segment(48,5e-4,4.9e-4,180)
+const tgDisplay=(p,fmt)=>p>200?'>200 Pa':p<.5?'<0.5 Pa':fmt(p)
+function gasPressure(p,dt,v){
+ const speed=routes(v).rough?2.6:0
+ return pressureAt(p,dt,speed,260)
+}
 function pumpLab(stage){
  const overlay=$('overlay'),lang=document.documentElement.lang
  const tr=(ja,en,zh)=>lang==='ja'?ja:lang==='en'?en:zh
@@ -2114,7 +2427,7 @@ function pumpLab(stage){
  const owner=t,ending=stage===6
  if(stage===5)Object.assign(model,{rv:false,mv:true,fv:true,pkr:true,p:.0005})
  if(ending)Object.assign(model,{rv:false,tmp:false,p:101325})
- let coast=0
+ let coast=0,gasStart=0,gasInitial=0
  if(stage===1)say(tr('TMPを起動しても、MVが閉じている間は炉内の気体は出ていかないケロ。羽根と圧力を見比べるケロ','With MV closed, starting TMP cannot evacuate the chamber. Watch the rotor and pressure, kero!','MV关闭时，启动TMP也抽不到炉内的气体。观察叶片和压力呱！'))
  if(stage===0){state.meter='TG';state.pressure='—';hud()}
  let tween,prev=0,phase=0,rot=0,gas=0
@@ -2147,7 +2460,7 @@ function pumpLab(stage){
     supply=5
     step(tr('装置側の供給弁を閉止','Chamber inlet closed','设备侧供气阀已关闭'))
     say(tr('窒素の流入が止まったケロ。RVは開いているから、残った気体はRPに向かうケロ','Nitrogen inflow has stopped. With RV open, the remaining gas flows to RP, kero!','氮气已停止流入。RV仍开着，剩余气体流向RP呱！'))
-    tween={k:'p',from:model.p,to:24,start:performance.now(),ms:2950}
+    tween={k:'p',curve:segment(model.p,24,2,30),path:'rough',start:performance.now(),ms:2950}
     const labels=['To chamber · OFF',tr('流量調整を終了','Flow control off','停止流量调节'),tr('供給ラインを閉止','Closing supply line','关闭供气管路'),'OPEN/SHUT · SHUT',tr('N₂元栓を閉止','N₂ main valve closed','氮气总阀已关闭')]
     function closeNext(){
      supply--;step(labels[4-supply])
@@ -2226,6 +2539,7 @@ function pumpLab(stage){
    if(end)statusLine(tr('N₂を選択。装置側はまだ閉じています。','N₂ selected. The chamber inlet is still shut.','已选N₂，设备侧阀门仍关闭。'))
   }else{
    supply=3+step
+   gasStart=performance.now();gasInitial=model.p
    if(step===3){
     say(tr('窒素が入ってきたケロ。RVが閉じている間は、炉内の分子が増えて圧力が上がるケロ','Nitrogen is entering. With RV closed, molecules accumulate and pressure rises, kero!','氮气进入了。RV关闭时，炉内分子增多，压力上升呱！'))
    }
@@ -2234,10 +2548,12 @@ function pumpLab(stage){
     statusLine('N₂ → '+tank+' → RV → RP')
    }
   }
-  if(end)vacTimer=setTimeout(()=>{
+  if(end)vacTimer=setTimeout(function finishGas(){
    if(owner!==t)return
    if(stage===9){
-    model.p=100;state.pressure='≈ 100 Pa';hud()
+    model.p=gasPressure(gasInitial,(performance.now()-gasStart)/1000,model)
+    if(Math.abs(model.p-100)>.05){vacTimer=setTimeout(finishGas,150);return}
+    state.pressure='≈ 100 Pa';hud()
     statusLine(tr('流入量と排気量がつり合い、約100 Paで安定。','Inflow and pumping balance at about 100 Pa.','进气量与排气量达到平衡，压力稳定在约100 Pa。'))
     box.innerHTML='';box.className=''
     btn(tr('昇温へ進む','Continue to heating','进入升温'),pass,'primary')
@@ -2286,19 +2602,20 @@ function pumpLab(stage){
   if(now-prev<31){requestAnimationFrame(draw);return}
   const dt=Math.min(.06,(now-prev)/1000);prev=now
   if(tween){
-   const f=Math.min(1,(now-tween.start)/tween.ms)
-   model[tween.k]=f===1?tween.to:Math.exp(Math.log(tween.from)*(1-f)+Math.log(tween.to)*f)
+   const f=Math.max(0,Math.min(1,(now-tween.start)/tween.ms))
+   if(tween.curve){
+    if(routes(model)[tween.path])model[tween.k]=pumpValue(model,tween.path,tween.curve,f*tween.curve.seconds)
+   }else model[tween.k]=f===1?tween.to:Math.exp(Math.log(tween.from)*(1-f)+Math.log(tween.to)*f)
    if(f===1)tween=null
   }
   const feeding=nitrogen&&supply>=6
   if(feeding){
-   if(model.rv)model.p+= (100-model.p)*(1-Math.exp(-dt*2.35))
-   else model.p+=dt*35
+   if(stage===9)model.p=gasPressure(gasInitial,Math.max(0,(now-gasStart)/1000),model)
   }
   const {p,tg,rv,mv,fv,rp,tmp,pkr,lv}=model
-  if(!pkr&&fv&&rp&&stage<2&&state.pressure!==fmt(tg)){state.meter='TG';state.pressure=fmt(tg);hud()}
+  if(!pkr&&fv&&rp&&stage<2&&state.pressure!==tgDisplay(tg,fmt)){state.meter='TG';state.pressure=tgDisplay(tg,fmt);hud()}
   if(pkr&&(mv||nitrogen)&&state.pressure!==fmt(p)){state.meter='PKR';state.pressure=fmt(p);hud()}
-  const fast=mv&&tmp&&fv&&rp,slow=rv&&rp,back=fv&&rp
+  const {high:fast,rough:slow,back}=routes(model)
   phase+=dt*78;gas+=dt;if(tmp)rot+=dt*4*(coast?Math.max(0,(coast-now)/(nitrogen?2450:3300)):1)
   const log=Math.log10(p),density=Math.min(1,Math.max(0,(log+3.301)/8.307))
   const tint=log>1.68?Math.min(1,(log-1.68)/3.325):0
@@ -2308,9 +2625,9 @@ function pumpLab(stage){
   c.save();c.fillStyle=ink;c.fillRect(0,0,600,nitrogen?560:420)
   for(let y=12;y<390;y+=24)for(let x=12;x<600;x+=24)dot(x,y,1.1,'#213550')
   rect(14,12,572,46,14,'#233852')
-  text(stage===5&&!pkr?tr('模式圧力','Model','模拟压力'):tank,95,36,21,white,148)
+  text(!pkr&&!ending&&!shutdownGas?tr('模式圧力','Model','模拟压力'):tank,95,36,21,white,148)
   text(shutdownGas&&!pkr?(lv?(tween?tr('上昇中 ↑','Rising ↑','升压 ↑'):tr('大気圧','Ambient','大气压')):rv&&tween?tr('低下中 ↓','Falling ↓','降压 ↓'):tr('減圧','Low pressure','低压')):ending?(p>=101325?tr('大気圧','Atmosphere','大气压'):rv&&tween?tr('圧力低下 ↓','Falling ↓','压力下降 ↓'):tr('減圧','Low pressure','低压')):fmt(p),242,36,24,mint,145)
-  text(shutdownGas&&!pkr?'PKR  ·  OFF':nitrogen?'PKR  ·  '+(feeding?(rv?(p>99.5&&p<100.5?tr('安定','Stable','稳定'):tr('調整中','Balancing','调节中')):tr('上昇中','Rising','上升中')):tr('測定中','Active','测量中')):ending?'RP  '+(rp?'ON':'OFF'):pkr?'PKR  '+fmt(p):'TG  '+(rp&&fv?fmt(tg):'—'),451,36,21,white,238)
+  text(shutdownGas&&!pkr?'PKR  ·  OFF':nitrogen?'PKR  ·  '+(feeding?(rv?(p>99.5&&p<100.5?tr('減圧 N₂','N₂ flow','低压 N₂'):tr('調整中','Balancing','调节中')):tr('上昇中','Rising','上升中')):tr('測定中','Active','测量中')):ending?'RP  '+(rp?'ON':'OFF'):pkr?'PKR  '+fmt(p):'TG  '+(rp&&fv?tgDisplay(tg,fmt):'—'),451,36,21,white,238)
   if(nitrogen){manifold();c.translate(0,140)}
   pipe([[110,222],[110,332],[342,332]],slow)
   pipe([[322,151],[483,151]],fast)
@@ -2372,7 +2689,11 @@ function pumpLab(stage){
   const k=id.toLowerCase()
   if(k==='check')return
   model[k]=!model[k];model.focus=''
-  function ramp(k,to){tween={k,from:model[k],to,start:performance.now(),ms}}
+  function ramp(k,to){
+   const path=k==='tg'?'back':model.mv?'high':'rough'
+   const curve=k==='tg'?segment(model.tg,to,to*.8,120):model.mv?highCurve:ending?segment(model.p,to,2,300):roughCurve
+   tween={k,curve,path,start:performance.now(),ms}
+  }
   if(k==='fv'&&model.fv&&stage===0)ramp('tg',5)
   if(k==='tmp'){ramp('tg',3);say(tr('羽根が分子を出口へ送るケロ。MVはまだ閉じているから、炉内の圧力は変わらないケロ','The blades drive molecules out. MV is shut, so chamber pressure stays the same, kero!','叶片把分子推向出口。MV还没开，炉内压力不变呱！'))}
   if(k==='rv'&&model.rv){ramp('p',48);if(ending)return;say(tr('RVからRPへ気体が流れるケロ。ここではTMPを通らずに粗引きするケロ','Gas flows through RV to RP, bypassing the TMP during roughing, kero!','气体经过RV进入RP，粗抽时绕过TMP呱！'))}
@@ -2405,6 +2726,114 @@ function pumpLab(stage){
  }
  return {model,change,stopStep,gasStep,animateReturn}
 }
+function pressureReview(){
+ const lang=document.documentElement.lang,tr=(a,b,c)=>lang==='ja'?a:lang==='en'?b:c
+ const R=tr('粗引き','Roughing','粗抽'),H=tr('高真空排気','High vacuum','高真空抽气')
+ const label=tr('排気曲線','Pump-down','抽气曲线')
+ const button=document.createElement('button')
+ button.id='curveButton';button.textContent='↘ '+label
+ document.querySelector('.meters').after(button)
+ let points=[],mv=90
+ button.onclick=()=>{
+  show('<div class="review"><h2>'+label+' · Pa</h2><div id="curveNote"></div><canvas width="1080" height="600" id="comparison" role="img" aria-label="'+label+'"></canvas><div id="rates"></div><p>'+tr('横軸は粗引き開始からの秒数、縦軸は炉内圧力の対数目盛。線は計算、橙の丸は読込値。','Seconds since roughing started. Pressure uses a log scale. Lines show calculations, orange dots show imported readings.','横轴为粗抽开始后的秒数，纵轴为对数压力。线为计算值，橙色圆点为导入值。')+'</p><div class="importBox"><b>'+tr('空炉の記録と比較','Compare empty-chamber data','对比空炉记录')+'</b><label>'+tr('MVを開いた時刻','MV opening time','MV开启时刻')+' (s) <input id="switchTime" type="number" min="0" step="any" value="'+mv+'"></label><label>CSV · time_s,pressure_Pa<input id="loadCurve" type="file" accept=".csv,.txt,text/csv"></label><small>'+tr('炉内圧力のみ。各区間4点以上、時間は昇順、圧力は正。TGは混ぜないでください。データは端末内で処理します。','Chamber only. Use at least 4 points per interval, increasing times and positive pressures. Exclude TG. Local processing only.','仅用炉内压力，每段至少4点，时间递增，压力为正。不要混入TG。数据仅在本地处理。')+'</small><div id="fitMsg" role="status"></div><button id="resetCurve">'+tr('例に戻す','Reset example','恢复示例')+'</button></div><details><summary>'+tr('モデルと計器の読み方','Model and gauges','模型与仪表')+'</summary><p>P(t) = Q/S + (P₀ − Q/S) exp(−t/τ)　τ = V/S</p><p>'+tr('各区間でガス負荷Q、容積V、有効排気速度Sを一定とした近似。読込後は各区間の最初の圧力を起点に、対数圧力の残差からτと漸近圧力を別々に推定します。平坦部がない場合、漸近圧力の推定は不確かです。ゲーム設定は変更しません。','Constant gas load Q, volume V and effective speed S per interval. Each fit starts at its first sample and estimates τ and the pressure floor from log residuals. Without a plateau the floor is uncertain. Game settings stay unchanged.','每段假设气载Q、容积V和有效抽速S恒定。以各段首点为起点，用对数压力残差分别拟合τ和渐近压力。没有平台时渐近压力不确定。不会改变游戏设置。')+'</p><p>'+tr('TGはTMP側。写真のM-012DMは0.5〜200 Pa。PKRは炉内用で、測定子の型番と範囲は未確認。窒素流通時の約100 Paは減圧状態です。','TG is on the TMP side. M-012DM range 0.5–200 Pa. PKR monitors the chamber. Its sensor model and limits remain unverified. Nitrogen flow at ~100 Pa is reduced pressure.','TG测TMP侧，M-012DM量程0.5–200 Pa。PKR测炉内，传感器型号和量程尚未核实。约100 Pa为减压氮气状态。')+'</p></details></div>')
+  const cv=$('comparison'),ctx=cv.getContext('2d'),note=$('curveNote'),result=$('rates'),message=$('fitMsg'),input=$('switchTime')
+  function fit(rows){
+   const [t0,p0]=rows[0],span=rows.at(-1)[0]-t0,min=Math.min(...rows.map(x=>x[1]))
+   if(min>=p0)throw Error()
+   const sample=rows.filter((_,i)=>i%Math.ceil(rows.length/500)===0||i===rows.length-1)
+   if(sample.at(-1)!==rows.at(-1))sample.push(rows.at(-1))
+   const values=sample.map(([t,p])=>[(t-t0)/span,Math.log10(p)])
+   function minimize(loss,lo,hi){
+    for(let i=0;i<38;i++){
+     const l=lo+(hi-lo)/3,r=hi-(hi-lo)/3
+     if(loss(l)<loss(r))hi=r;else lo=l
+    }
+    return (lo+hi)/2
+   }
+   function atFloor(b){
+    const f=min*10**b
+    const loss=a=>{
+     let err=0
+     const rate=10**a
+     for(const [t,y] of values)err+=(Math.log10(f+(p0-f)*Math.exp(-rate*t))-y)**2
+     return err
+    }
+    const a=minimize(loss,-5,5)
+    return {k:10**a/span,f,err:loss(a)}
+   }
+   const best=minimize(b=>atFloor(b).err,-9,0)
+   const {k,f,err}=atFloor(best)
+   if(!isFinite(err))throw Error()
+   return {p0,k,q:f*k,seconds:span,t0}
+  }
+  function plot(){
+   const cut=+input.value
+   const measured=points.length>0
+   let curves=[{...roughCurve,t0:0},{...highCurve,t0:90}]
+   if(measured){
+    const split=[points.filter(r=>r[0]<=cut),points.filter(r=>r[0]>=cut)]
+    if(split.some(r=>r.length<4))throw Error()
+    curves=split.map(fit)
+   }
+   if(measured)mv=cut
+   const colors=['#007361','#5647b0']
+   note.textContent=measured?tr('空炉データとの比較','Imported data comparison','空炉数据对比'):tr('模擬例 ｜ 粗引き90秒・高真空排気180秒は仮定値','Illustration · assumed 90 s + 180 s','模拟示例 ｜ 假设90秒＋180秒')
+   const ymax=measured?Math.ceil(Math.log10(Math.max(...points.map(x=>x[1])))):6
+   const ymin=measured?Math.min(ymax-1,Math.floor(Math.log10(Math.min(...points.map(x=>x[1]))))):-4
+   const end=measured?points.at(-1)[0]:270
+   const X=t=>78+430*t/end,Y=p=>252-210*(Math.log10(p)-ymin)/(ymax-ymin)
+   ctx.setTransform(2,0,0,2,0,0);ctx.fillStyle='#fff';ctx.fillRect(0,0,540,300)
+   function line(x,y,u,v,color){ctx.strokeStyle=color;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.stroke()}
+   ctx.font='bold 19px system-ui';ctx.fillStyle='#27354b';ctx.textAlign='right'
+   for(let j=ymin;j<=ymax;j+=Math.ceil((ymax-ymin)/6)){
+    let y=Y(10**j);line(78,y,508,y,'#d3e1ea');ctx.fillText('1e'+j,70,y+5)
+   }
+   ctx.textAlign='center'
+   for(let i=0;i<=4;i++)ctx.fillText(Number((end*i/4).toPrecision(4))+'',X(end*i/4),278,85)
+   ctx.fillText('s',529,278);ctx.fillText('Pa',47,23)
+   const xc=X(measured?cut:90)
+   ctx.setLineDash([4,4]);line(xc,34,xc,252,'#706784');ctx.setLineDash([]);ctx.fillText('MV',xc,23)
+   result.innerHTML=''
+   curves.forEach(({p0,k,q,t0,seconds},j)=>{
+    ctx.beginPath();ctx.strokeStyle=colors[j];ctx.lineWidth=3.6
+    for(let i=0;i<=400;i++){
+     const t=seconds*i/400;ctx.lineTo(X(t0+t),Y(pressureAt(p0,t,k,q)))
+    }
+    ctx.stroke()
+    let row=document.createElement('div');row.style.color=colors[j];row.textContent=[R,H][j]+'　τ ≈ '+Number((1/k).toPrecision(3))+' s　 Q/S ≈ '+Number((q/k).toPrecision(3))+' Pa';result.append(row)
+   })
+   ctx.strokeStyle='#d5671b';ctx.lineWidth=1.7
+   for(const [t,p] of points){ctx.beginPath();ctx.arc(X(t),Y(p),3.8,0,2*Math.PI);ctx.stroke()}
+   message.textContent=''
+  }
+  function update(){
+   try{plot()}catch{message.textContent=tr('MV時刻と各区間の点数・圧力低下を確認してください。前のグラフを表示中です。','Check MV time and both decreasing series. Previous plot retained.','请检查MV时刻、点数及压力下降。仍显示上次曲线。');return false}
+   return true
+  }
+  input.onchange=()=>{if(points.length)update()}
+  $('loadCurve').onchange=async e=>{
+   const file=e.target.files[0];if(!file)return
+   try{
+    if(file.size>3000000)throw Error()
+    const lines=(await file.text()).trim().split(/\r?\n/).filter(x=>x.trim())
+    if(/^time_s\s*[,\t]\s*pressure_pa$/i.test(lines[0]))lines.shift()
+    let last=-1
+    const data=lines.map(line=>{
+     const a=line.trim().split(/[,\t]/)
+     if(a.length!==2||a.some(x=>!x.trim()||!Number.isFinite(+x))||+a[0]<=last||+a[0]<0||+a[1]<=0)throw Error()
+     last=+a[0];return a.map(Number)
+    })
+    if(data.length<8||data.length>50000)throw Error()
+    if(!cv.isConnected)return
+    points=data;update()
+   }catch{message.textContent=tr('CSVの形式を確認してください。8〜50000行に対応します。','Check CSV format. Use 8–50000 rows.','请检查CSV格式，支持8至50000行。')}
+   e.target.value=''
+  }
+  $('resetCurve').onclick=()=>{points=[];input.value=90;plot()}
+  if(!update()){points=[];mv=90;input.value=90;plot()}
+ }
+}
+pressureReview()
 // END MODEL
 function vacuum(){
  const owner=t,stage=tasks.filter(task=>task.n===2).indexOf(t)
@@ -2464,6 +2893,7 @@ function vacuum(){
  }
  const ms=key==='MV'?5300:key==='RV'?3300:key==='PKR'?850:2000
  lab.change(key,ms)
+ if(stage===2&&key==='FV'){state.meter='TG';state.pressure='—';lcd='TG —';hud()}
  if(wait){
   screen.textContent=wait;b.innerHTML='进行中'
   if(key==='MV'||key==='RV'){title('抽真空',key==='MV'?'MV → TMP → FV → RP':'RV → RP');statusLine('');msg('')}
